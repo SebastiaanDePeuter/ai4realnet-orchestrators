@@ -55,7 +55,7 @@ def test_runner_kpi_pf_026_railway():
   task_queue_name = 'Railway'  # Celery: queue name = task name
   test_id = "98ceb866-5479-47e6-a735-81292de8ca65"  # Celery: passed in "tests" key of kwargs when Celery task is submitted
   # TODO use released version
-  submission_data_url = "ghcr.io/flatland-association/flatland-baselines-deadlock-avoidance-heuristic:latest"  # Celery: passed in "submission_data_url" key of kwargs when Celery task is submitted
+  submission_data_url = "ghcr.io/flatland-association/flatland-baselines-deadlock-avoidance-heuristic:v4.2.6"  # Celery: passed in "submission_data_url" key of kwargs when Celery task is submitted
 
   def _verify_kpi_pf_026(test_results):
     assert len(test_results.body) == 1
@@ -140,7 +140,7 @@ def test_runner_kpi_nf_045_railway():
   benchmark_id = "4b0be731-8371-4e4e-a673-b630187b0bb8"
   task_queue_name = 'Railway'  # Celery: queue name = task name
   test_id = "e075d4a7-5cda-4d3c-83ac-69a0db1d74dd"  # Celery: passed in "tests" key of kwargs when Celery task is submitted
-  submission_data_url = "ghcr.io/flatland-association/flatland-baselines-deadlock-avoidance-heuristic:latest"  # Celery: passed in "submission_data_url" key of kwargs when Celery task is submitted
+  submission_data_url = "ghcr.io/flatland-association/flatland-baselines-deadlock-avoidance-heuristic:v4.2.6"  # Celery: passed in "submission_data_url" key of kwargs when Celery task is submitted
 
   def _verify_kpi_nf_045(test_results):
     tr = test_results.body[0]

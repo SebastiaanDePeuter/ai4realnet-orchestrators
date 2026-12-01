@@ -9,7 +9,7 @@ from ai4realnet_orchestrators.railway.abstract_test_runner_railway import Abtrac
 DATA_VOLUME_MOUNTPATH = os.environ.get("DATA_VOLUME_MOUNTPATH", "/app/data")
 SCENARIOS_VOLUME_MOUNTPATH = os.environ.get("SCENARIOS_VOLUME_MOUNTPATH", "/app/scenarios")
 
-DLA_DATA_URL = "ghcr.io/flatland-association/flatland-baselines-deadlock-avoidance-heuristic:latest"
+DLA_DATA_URL = "ghcr.io/flatland-association/flatland-baselines-deadlock-avoidance-heuristic:v4.2.6"
 DLA_POLICY_ARGS = [
   "--policy-pkg", "flatland_baselines.deadlock_avoidance_heuristic.policy.deadlock_avoidance_policy",
   "--policy-cls", "DeadLockAvoidancePolicy",

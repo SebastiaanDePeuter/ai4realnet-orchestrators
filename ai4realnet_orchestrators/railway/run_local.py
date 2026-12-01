@@ -19,7 +19,7 @@ def run_local(
 
   print(f"{DATA_VOLUME_MOUNTPATH}/{submission_id}/{test_id}/")
   # TODO use released version
-  test_runner.init(submission_data_url="ghcr.io/flatland-association/flatland-baselines-deadlock-avoidance-heuristic:latest",
+  test_runner.init(submission_data_url="ghcr.io/flatland-association/flatland-baselines-deadlock-avoidance-heuristic:v4.2.6",
                    submission_id=submission_id)
   test_runner.run()
 
