@@ -4,6 +4,7 @@ import numpy as np
 
 from grid2op.Agent import BaseAgent, RandomAgent
 from grid2op.Runner import Runner
+from grid2op.Reward import RedispReward
 
 from ai4realnet_orchestrators.power_grid.power_grid_test_runner import PowerGridTestRunner
 
@@ -55,8 +56,10 @@ class TestRunner_KPI_RS_058_Power_Grid(PowerGridTestRunner):
                 mean_rel_ep_len.append(nb_time_step / max_ts)
             return np.mean(mean_rew), np.mean(mean_rel_ep_len)
 
-        intervened_runner = Runner(**env.get_params_for_runner(), agentClass=None, agentInstance=InterveningAgent(env.action_space, agent, 0.05))
-        reference_runner = Runner(**env.get_params_for_runner(), agentClass=None, agentInstance=agent)
+        runner_env_params = env.get_params_for_runner()
+        runner_env_params["rewardClass"] = RedispReward
+        intervened_runner = Runner(**runner_env_params, agentClass=None, agentInstance=InterveningAgent(env.action_space, agent, 0.05))
+        reference_runner = Runner(**runner_env_params, agentClass=None, agentInstance=agent)
 
         intervened_mean_rew, intervened_mean_rel_ep_len = run_and_get_metrics(intervened_runner)
         reference_mean_rew, reference_mean_rel_ep_len = run_and_get_metrics(reference_runner)
