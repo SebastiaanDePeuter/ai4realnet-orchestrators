@@ -4,7 +4,10 @@ AI4REALNET Campaign Hub Orchestrator integrates with Validation Campaign Hub (ak
 
 This repo contains the domain-specific orchestrator and test runner implementations.
 
-It uses the Python library [fab-clientlib](https://pypi.org/project/fab-clientlib/) to upload results to the Validation Campaign Hub (FAB).
+It uses the Python library [fab-clientlib](https://pypi.org/project/fab-clientlib/) to upload results to the Validation Campaign Hub (FAB),
+and to post each submission's status (`STARTED`, then `SUCCESS` or `FAILURE` with a short message). Posting a status
+is best effort: a failed post is logged and never changes the evaluation; with fab-clientlib older than 0.18.4 no status
+is posted.
 
 > [!TIP]
 > This repo is run [trunk-based](https://www.atlassian.com/continuous-delivery/continuous-integration/trunk-based-development) using shared `main` branch as "

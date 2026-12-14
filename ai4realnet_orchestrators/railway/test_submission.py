@@ -41,7 +41,7 @@ def test_submit(
       benchmark_id=benchmark_id,
       name=submission_name,
       # TODO use released version
-      submission_data_url="ghcr.io/flatland-association/flatland-baselines-deadlock-avoidance-heuristic:v4.2.6",
+      submission_data_url="ghcr.io/flatland-association/flatland-baselines-deadlock-avoidance-heuristic:v4.3.0-py3.12",
       test_ids=[test_id])
   )
 
@@ -64,7 +64,12 @@ def test_submit(
   print("scored")
   print(test_scoring)
 
-  patched = fab.submissions_submission_ids_patch(submission_ids=[submission_id])
+  # needs fab-clientlib >= 0.19.2 (tried with 0.21.0); imported here, so collecting this module keeps working with 0.13.1
+  from fab_clientlib import SubmissionsSubmissionIdsPatchRequest
+  patched = fab.submissions_submission_ids_patch(
+    submission_ids=[submission_id],
+    submissions_submission_ids_patch_request=SubmissionsSubmissionIdsPatchRequest(published=True),
+  )
   _pretty_print(patched)
 
 
