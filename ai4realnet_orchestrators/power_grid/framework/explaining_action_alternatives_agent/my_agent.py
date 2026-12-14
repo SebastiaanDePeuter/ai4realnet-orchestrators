@@ -76,7 +76,16 @@ class ExplainingActionAlternativesAgent(BaseAgent):
         # the simulated decision maker is only looking to maxmize environment reward, hence only that weight is non-zero
         self.theta = np.array([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
 
-    def act(self, g2op_obs: BaseObservation, current_return: float, done) -> BaseAction:
+        # compat with CurriculumAgent
+        self.agent = self
+
+        n = self._gym_act_space.n
+        self.actions = np.array([
+            self._gym_act_space.from_gym(i).to_vect()   # int -> grid2op action -> np array
+            for i in range(n)
+        ])
+
+    def act(self, g2op_obs: BaseObservation, current_return: float, done: bool = False, simulated_act: bool = False) -> BaseAction:
         # convert grid2op observation into "gym" observation
         gym_obs = self._gym_obs_space.to_gym(g2op_obs)
 
