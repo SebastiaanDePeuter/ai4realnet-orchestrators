@@ -1,9 +1,9 @@
 # Railway: make the trajectory snapshot interval configurable via `SNAPSHOT_INTERVAL` (#74)
 
-> **Status:** plan of 2026-12-15, draft. Based on `main` `7b0dac3` (local `origin/main` as of the user's last fetch).
+> **Status:** plan of 2026-12-15, built by 2026-12-15 (S-1 `c4c571c`). Based on `main` `7b0dac3` (local `origin/main` as of the user's last fetch).
 > Issue [#74](https://github.com/flatland-association/ai4realnet-orchestrators/issues/74) ("Railway: make the
 > trajectory snapshot interval configurable via SNAPSHOT_INTERVAL", chenkins). Branch `74-snapshot-interval`, no PR
-> yet. Open questions: §9.1.
+> yet. Open questions: none (§9.1).
 >
 > **Why:** four railway KPIs write a `.pkl` snapshot of the env every 10 steps into every scenario's trajectory, which
 > lands on the data volume and in the S3 upload. A deployment that doesn't need them (or wants them more often, for
@@ -31,7 +31,8 @@ Requirements:
 - **REQ-1** `SNAPSHOT_INTERVAL` unset: PF-026, DF-016, NF-045 and RS-058 pass `--snapshot-interval 10`, as today.
 - **REQ-2** `SNAPSHOT_INTERVAL=0`: they pass `--snapshot-interval 0`; no `serialised_state` snapshots are written.
 - **REQ-3** KPI-AF-051 still passes `--snapshot-interval 0`, whatever `SNAPSHOT_INTERVAL` says.
-- **REQ-4** A negative or non-integer value fails at startup with a clear message.
+- **REQ-4** A negative or non-integer value fails at startup with a clear message; an empty value counts as unset
+  (Q-2).
 - **REQ-5** The variable is documented next to the railway orchestrator's other env vars (README / compose / helm
   values).
 
@@ -41,7 +42,7 @@ Requirements:
 
 | ID | Priority | Quality goal | Scenario |
 |---|---|---|---|
-| NFR-1 | 1 | Backwards compatible. | A deployment without `SNAPSHOT_INTERVAL` gets the same `generate_policy_args` as on `main` for every runner (except NF-045's `no_malfunction` run if Q-1 is decided a). |
+| NFR-1 | 1 | Backwards compatible. | A deployment without `SNAPSHOT_INTERVAL` gets the same `generate_policy_args` as on `main` for every runner (except NF-045's `no_malfunction` run, which now writes every 10th step instead of every step, Q-1). |
 | NFR-2 | 2 | Fail fast. | `SNAPSHOT_INTERVAL=ten` or `-1`: the Celery worker fails on import of the railway orchestrator, naming the variable and the value, before it takes a task. |
 
 ### 1.3 Stakeholders
@@ -61,7 +62,7 @@ Requirements:
 |---|---|---|---|---|
 | Set `SNAPSHOT_INTERVAL` in the deployments' helm values (int/prod), if they want a value other than 10. | Lives in the deployment repo, not here; the default keeps today's behaviour. | REQ-5 | - | - |
 | Pass `SNAPSHOT_INTERVAL` through flatland-benchmarks' `docker-compose.yml` (`ai4realnet-orchestrator-railway` service). | Another repo; the integration test needs no other value than the default (Q-3). | REQ-5 | - | - |
-| Drive `flatland3_benchmarks` (flatland-benchmarks) from the same variable. | It already sets the interval via `ADDITIONAL_SUBMISSION_ARGS` (the issue's open question, Q-4). | Q-4 | - | - |
+| Drive `flatland3_benchmarks` (flatland-benchmarks) from the same variable. | It already sets the interval via `ADDITIONAL_SUBMISSION_ARGS` (Q-4). | Q-4 | - | untracked |
 
 ## 2. Constraints
 
@@ -105,7 +106,7 @@ Context:
   | `test_runner_kpi_pf_026_railway.py` | 31 | one | `"10"` |
   | `test_runner_kpi_df_016_railway.py` | 49 | `run_args`, shared by the DLA baseline run and the submission run | `"10"` |
   | `test_runner_kpi_nf_045_railway.py` | 56 | `with_malfunction` | `"10"` |
-  | `test_runner_kpi_nf_045_railway.py` | 28–36 | `no_malfunction` | none: flatland-rl's default `1`, a snapshot every step (Q-1) |
+  | `test_runner_kpi_nf_045_railway.py` | 28–36 | `no_malfunction` | none: flatland-rl's default `1`, a snapshot every step (now follows `SNAPSHOT_INTERVAL`, Q-1) |
   | `test_runner_kpi_rs_058_railway.py` | 52 | `basic_policy_args`, shared by the intervened and non-intervened runs | `"10"` |
   | `test_runner_kpi_af_051_railway.py` | 93 | all | `"0"` (stays, REQ-3) |
 
@@ -127,7 +128,7 @@ flatland-rl's CLI.
 | Quality goal | Scenario | Solution approach | Details |
 |---|---|---|---|
 | NFR-1 | Unset variable. | Default `"10"`, the value the four runners hardcode today. | §4.3 |
-| NFR-2 | Typo in the variable. | Parse and check at module import, raise `ValueError` naming variable and value. | §4.3 (Q-2) |
+| NFR-2 | Typo in the variable. | Parse and check at module import, raise `ValueError` naming variable and value; empty counts as unset. | §4.3 (Q-2) |
 
 ### 4.1 Design principles
 
@@ -136,7 +137,8 @@ is not new on purpose.*
 
 - **DP-1 One setting, read once, where the other runner settings are.** `SNAPSHOT_INTERVAL` is a module constant of
   `abstract_test_runner_railway.py`, imported by the four runners. (issue)
-- **DP-2 Runtime-measuring KPIs don't follow it.** AF-051 keeps `"0"`, since snapshots distort its timing. (issue)
+- **DP-2 Every run of the four KPIs follows it; runtime-measuring KPIs don't.** Including NF-045's `no_malfunction`
+  run, which passed no interval (Q-1); AF-051 keeps `"0"`, since snapshots distort its timing. (issue)
 - **DP-3 Validate at startup, not per scenario.** (issue, Q-2)
 
 Reused concepts:
@@ -157,20 +159,21 @@ No visible change, no screenshots. New unit test module `railway/test_abstract_t
 
 | ID | Requirement | Test or check | Result | Screenshots |
 |---|---|---|---|---|
-| REQ-1 | Unset → `10` | Parser test with the default; runner-args test per runner checks `--snapshot-interval` = `SNAPSHOT_INTERVAL` | 💡 | - |
-| REQ-2 | `0` → `0` | Parser test `"0"`; runner-args test with the module constant patched to `"0"` | 💡 | - |
-| REQ-3 | AF-051 stays `0` | Runner-args test for AF-051 with the constant patched to `"10"` | 💡 | - |
-| REQ-4 | Bad value fails at startup | Parser tests `"-1"`, `"ten"`, `""`, `"1.5"` raise `ValueError` naming `SNAPSHOT_INTERVAL` | 💡 | - |
-| REQ-5 | Documented | README review | 💡 | - |
-| NFR-1 | Backwards compatible | Railway unit tests (`pytest -m "not integration" ai4realnet_orchestrators/railway`), CI integration test unchanged | 💡 | - |
-| NFR-2 | Fail fast | Parser raises at import (module-level call) | 💡 | - |
+| REQ-1 | Unset → `10` | `test_parse_snapshot_interval` (`None`, `""`), `test_snapshot_interval_read_from_env_at_import` (unset, fresh interpreter); `test_runner_passes_snapshot_interval`: every run of the four runners passes the module's `SNAPSHOT_INTERVAL` | ✅ | - |
+| REQ-2 | `0` → `0` | `test_snapshot_interval_read_from_env_at_import` (`"0"`); `test_runner_passes_snapshot_interval` with `"0"` and `"7"`; fails on `main`'s NF-045 | ✅ | - |
+| REQ-3 | AF-051 stays `0` | `test_kpi_af_051_ignores_snapshot_interval` | ✅ | - |
+| REQ-4 | Bad value fails at startup | `test_parse_snapshot_interval_rejects_invalid` (`"-1"`, `"ten"`, `"1.5"`, `" "`), `test_invalid_snapshot_interval_fails_at_import` | ✅ | - |
+| REQ-5 | Documented | README table of the railway runner settings (Q-3), review | ✅ | - |
+| NFR-1 | Backwards compatible | Railway unit tests (`pytest -m "not integration" ai4realnet_orchestrators/railway`: 115 passed, 2026-12-15, locally); CI integration test once pushed | ✅ unit, 💡 CI | - |
+| NFR-2 | Fail fast | `test_invalid_snapshot_interval_fails_at_import` | ✅ | - |
 
 ### 4.3 `SNAPSHOT_INTERVAL` setting (REQ-1–REQ-4; Q-1, Q-2)
 
 ```python
 # railway/abstract_test_runner_railway.py
-def parse_snapshot_interval(value: str) -> str:
-  """`--snapshot-interval` for the policy runner: a non-negative int, `0` switches snapshots off."""
+def parse_snapshot_interval(value: Optional[str]) -> str:
+  if not value:
+    return "10"
   try:
     interval = int(value)
   except ValueError:
@@ -179,12 +182,12 @@ def parse_snapshot_interval(value: str) -> str:
     raise ValueError(f"SNAPSHOT_INTERVAL must be a non-negative integer (0 = no snapshots), got {value!r}.")
   return str(interval)
 
-# trajectory snapshot interval of the PF-026, DF-016, NF-045 and RS-058 runs (not AF-051, which measures runtime)
-SNAPSHOT_INTERVAL = parse_snapshot_interval(os.environ.get("SNAPSHOT_INTERVAL", "10"))
+SNAPSHOT_INTERVAL = parse_snapshot_interval(os.environ.get("SNAPSHOT_INTERVAL"))
 ```
 
-The four runners import it and pass `"--snapshot-interval", SNAPSHOT_INTERVAL` instead of `"10"`. The README's
-"Run orchestrator" section gets the variable, with its default and what `0` means (REQ-5).
+The four runners import it and pass `"--snapshot-interval", SNAPSHOT_INTERVAL` instead of `"10"`, NF-045 in both
+its runs (Q-1). The README's "Run orchestrator" section gets a table of all railway runner settings, `SNAPSHOT_INTERVAL`
+among them (REQ-5, Q-3).
 
 ## 5. Building block view
 
@@ -226,8 +229,9 @@ Compared with `main`. What is reused, and what is not new on purpose, is in §4.
 *What breaks for whom, and the migration path.*
 
 None for deployments: unset, the four runners pass `10` as today. A deployment that happens to have an invalid
-`SNAPSHOT_INTERVAL` in its environment already would now fail at worker start (none known). If Q-1 is decided a),
-NF-045's `no_malfunction` run writes snapshots every 10 steps instead of every step.
+`SNAPSHOT_INTERVAL` in its environment already would now fail at worker start (none known). NF-045's
+`no_malfunction` run writes a snapshot every 10 steps instead of every step (Q-1): fewer files on the volume and in S3;
+the KPI reads only the trajectory's tables.
 
 ## 9. Decisions
 
@@ -237,8 +241,8 @@ NF-045's `no_malfunction` run writes snapshots every 10 steps instead of every s
 
 *Choices not made yet, each with its options and a proposal.*
 
-💡 **(Q-1) NF-045's `no_malfunction` run passes no `--snapshot-interval` (flatland-rl's default `1`, a snapshot every
-step). Should it follow `SNAPSHOT_INTERVAL` too?**
+✅ ~~**(Q-1) NF-045's `no_malfunction` run passes no `--snapshot-interval` (flatland-rl's default `1`, a snapshot every
+step). Should it follow `SNAPSHOT_INTERVAL` too?**~~ **Decided 2026-12-15:** a), it follows it.
 - a) Yes: add `"--snapshot-interval", SNAPSHOT_INTERVAL` to it. Consistent with its `with_malfunction` run, and
   `SNAPSHOT_INTERVAL=0` really switches all the KPI's snapshots off (REQ-2). Changes the default output: every 10th
   step instead of every step.
@@ -247,22 +251,23 @@ step). Should it follow `SNAPSHOT_INTERVAL` too?**
 
 *Proposal:* a), looks like an oversight; the KPI reads only the trajectory's tables, not the snapshots.
 
-💡 **(Q-2) How strict is the validation?**
+✅ ~~**(Q-2) How strict is the validation?**~~ **Decided 2026-12-15:** b), empty counts as unset.
 - a) `int(value) >= 0`, raised as `ValueError` at import (the issue's proposal); `" 10 "` is accepted (Python's
   `int` strips blanks) and passed on normalised as `"10"`.
 - b) Additionally reject an empty string set on purpose (`SNAPSHOT_INTERVAL=`) by treating it as unset.
 
-*Proposal:* a); an empty value fails with the same clear message, which is the safer reading.
+*Proposal:* a); an empty value fails with the same clear message, which is the safer reading. (Not taken.)
 
-💡 **(Q-3) Where is the variable documented (REQ-5)?** This repo has no list of the runner settings yet.
+✅ ~~**(Q-3) Where is the variable documented (REQ-5)?**~~ **Decided 2026-12-15:** b), a README table of all railway
+runner settings. This repo had no list of them yet.
 - a) The root `README.md`'s "Run orchestrator" section, as an optional `export SNAPSHOT_INTERVAL=10` line with a
   comment; compose and helm stay follow-ups (§1.4), since unset keeps the default.
 - b) a) plus a short table of all railway runner settings (`DATA_VOLUME`, `SUDO`, …) in the README.
 
-*Proposal:* a); b) documents settings this issue doesn't touch.
+*Proposal:* a); b) documents settings this issue doesn't touch. (Not taken.)
 
-💡 **(Q-4) Should the same variable also drive `flatland3_benchmarks` in flatland-benchmarks?** (the issue's open
-question)
+✅ ~~**(Q-4) Should the same variable also drive `flatland3_benchmarks` in flatland-benchmarks?**~~ (the issue's open
+question) **Decided 2026-12-15:** a), no.
 - a) No: it already sets the interval via `ADDITIONAL_SUBMISSION_ARGS`.
 - b) Yes: a change in flatland-benchmarks.
 
@@ -274,6 +279,10 @@ question)
 
 | Date | Decision | Why | Consequences |
 |---|---|---|---|
+| 2026-12-15 | ✅ NF-045's `no_malfunction` run follows `SNAPSHOT_INTERVAL` too (Q-1, §4.3). | It passed no interval, so flatland-rl's default `1` applied, and `SNAPSHOT_INTERVAL=0` would not have switched NF-045's snapshots off. Not taken: leave it as the issue lists. | Default output of that run changes from every step to every 10th step (§8.2). |
+| 2026-12-15 | ✅ Validate `int(value) >= 0` at import; an empty value counts as unset (Q-2, §4.3). | An empty `SNAPSHOT_INTERVAL=` in a compose or helm file reads as "not set". Not taken: reject empty values too. | A whitespace-only value still fails. |
+| 2026-12-15 | ✅ Document all railway runner settings in a README table (Q-3). | The repo listed none of them; operators need them together. Not taken: only an `export SNAPSHOT_INTERVAL` line. | The README grows by one table; compose and helm stay follow-ups (§1.4). |
+| 2026-12-15 | ✅ `flatland3_benchmarks` keeps `ADDITIONAL_SUBMISSION_ARGS` (Q-4). | It already has a way to set the interval. | Listed in §1.4, untracked. |
 
 ### 9.3 Code Review Findings
 
@@ -290,7 +299,7 @@ None yet.
 
 - **Snapshot** (`TrajectorySnapshotCallbacks`, `outputs/serialised_state/*.pkl`): a pickled env state written every
   N steps of a trajectory. Not the trajectory's tables (`trains_rewards_dones_infos`, …), which the KPIs read.
-- **Snapshot interval** (`--snapshot-interval`, `SNAPSHOT_INTERVAL`): N above; `0` = no snapshots.
+- **Snapshot interval** (`--snapshot-interval`, `SNAPSHOT_INTERVAL`): N above; `0` = no snapshots; unset or empty = `10`.
 - **Runner** (`TestRunner_KPI_*_Railway`): computes one KPI. Not the policy runner of flatland-rl
   (`flatland-trajectory-generate-from-policy`), which a runner calls via `exec`.
 
@@ -304,7 +313,7 @@ None yet.
 
 | ID | Findings | Step | Category | Severity | Commit message | Commit(s) | Needs | Blocked by |
 |---|---|---|---|---|---|---|---|---|
-| 💡 S-1 | - | `SNAPSHOT_INTERVAL` setting with validation, used by PF-026, DF-016, NF-045 and RS-058; unit tests; README | feature | - | `feat(railway): make the trajectory snapshot interval configurable via SNAPSHOT_INTERVAL.` |  | - | Q-1, Q-2, Q-3 |
+| ✅ S-1 | - | `SNAPSHOT_INTERVAL` setting with validation, used by every run of PF-026, DF-016, NF-045 and RS-058; unit tests; README table of the railway runner settings | feature | - | `feat(railway): make the trajectory snapshot interval configurable via SNAPSHOT_INTERVAL.` | c4c571c | - | - |
 
 ## 12. Change inventory
 
@@ -316,7 +325,7 @@ None yet.
 
 | File | Adds |
 |---|---|
-| `ai4realnet_orchestrators/railway/test_abstract_test_runner_railway.py` | Tests of `parse_snapshot_interval` and of the five runners' `--snapshot-interval` arg. |
+| `ai4realnet_orchestrators/railway/test_abstract_test_runner_railway.py` | Tests of `parse_snapshot_interval`, of reading it at import (fresh interpreter), and of the five runners' `--snapshot-interval` arg (`exec` stubbed with mockito). |
 
 ### 12.2 Modified files
 
@@ -327,9 +336,9 @@ None yet.
 | `ai4realnet_orchestrators/railway/abstract_test_runner_railway.py` | `parse_snapshot_interval`, `SNAPSHOT_INTERVAL`. |
 | `ai4realnet_orchestrators/railway/test_runner_kpi_pf_026_railway.py` | Uses `SNAPSHOT_INTERVAL`. |
 | `ai4realnet_orchestrators/railway/test_runner_kpi_df_016_railway.py` | Uses `SNAPSHOT_INTERVAL`. |
-| `ai4realnet_orchestrators/railway/test_runner_kpi_nf_045_railway.py` | Uses `SNAPSHOT_INTERVAL` (both runs if Q-1 a). |
+| `ai4realnet_orchestrators/railway/test_runner_kpi_nf_045_railway.py` | Uses `SNAPSHOT_INTERVAL` in both runs (Q-1). |
 | `ai4realnet_orchestrators/railway/test_runner_kpi_rs_058_railway.py` | Uses `SNAPSHOT_INTERVAL`. |
-| `README.md` | Documents `SNAPSHOT_INTERVAL` (Q-3). |
+| `README.md` | Table of the railway runner settings, `SNAPSHOT_INTERVAL` among them (Q-3). |
 
 Unchanged on purpose: `test_runner_kpi_af_051_railway.py` (REQ-3), the S3 upload, flatland-benchmarks'
 `docker-compose.yml`, the helm values (§1.4).
