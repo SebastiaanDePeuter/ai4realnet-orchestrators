@@ -110,13 +110,13 @@ class TestRunner_KPI_NF_045_Railway(AbtractTestRunnerRailway):
     success_rate_1 = trajectory_no_malfunction.trains_arrived.iloc[0]["success_rate"]
     logger.info(f"success rate no malfunction: {success_rate_1}")
     success_rate_2 = trajectory_with_malfunction.trains_arrived.iloc[0]["success_rate"]
-    logger.info(f"success rate no malfunction: {success_rate_2}")
+    logger.info(f"success rate with malfunction: {success_rate_2}")
 
-    punctuality_1 = mean_punctuality_aggregator(punctuality_tuples_with_malfunction)
+    punctuality_1 = mean_punctuality_aggregator(punctuality_tuples_no_malfunction)
     logger.info(f"punctuality no malfunction: {punctuality_1}")
 
     punctuality_2 = mean_punctuality_aggregator(punctuality_tuples_with_malfunction)
-    logger.info(f"punctuality no malfunction: {punctuality_2}")
+    logger.info(f"punctuality with malfunction: {punctuality_2}")
 
     self.upload_and_empty_local(submission_id=submission_id, scenario_id=scenario_id)
 
