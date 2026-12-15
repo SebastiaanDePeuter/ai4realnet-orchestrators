@@ -1,9 +1,9 @@
 # Railway: make the trajectory snapshot interval configurable via `SNAPSHOT_INTERVAL` (#74)
 
-> **Status:** plan of 2026-12-15, built by 2026-12-15 (S-1 `c4c571c`). Based on `main` `7b0dac3` (local `origin/main` as of the user's last fetch).
+> **Status:** plan of 2026-12-15, built by 2026-12-15 (S-1 `c4c571c`, S-2 `a62a87e`: review findings F-3–F-5). Based on `main` `7b0dac3` (local `origin/main` as of the user's last fetch).
 > Issue [#74](https://github.com/flatland-association/ai4realnet-orchestrators/issues/74) ("Railway: make the
-> trajectory snapshot interval configurable via SNAPSHOT_INTERVAL", chenkins). Branch `74-snapshot-interval`, no PR
-> yet. Open questions: none (§9.1).
+> trajectory snapshot interval configurable via SNAPSHOT_INTERVAL", chenkins). Branch `74-snapshot-interval`, PR
+> [#78](https://github.com/flatland-association/ai4realnet-orchestrators/pull/78). Open questions: none (§9.1).
 >
 > **Why:** four railway KPIs write a `.pkl` snapshot of the env every 10 steps into every scenario's trajectory, which
 > lands on the data volume and in the S3 upload. A deployment that doesn't need them (or wants them more often, for
@@ -61,7 +61,9 @@ Requirements:
 | Follow-up | Why not in this PR | From | Findings | Issue |
 |---|---|---|---|---|
 | Set `SNAPSHOT_INTERVAL` in the deployments' helm values (int/prod), if they want a value other than 10. | Lives in the deployment repo, not here; the default keeps today's behaviour. | REQ-5 | - | - |
-| Pass `SNAPSHOT_INTERVAL` through flatland-benchmarks' `docker-compose.yml` (`ai4realnet-orchestrator-railway` service). | Another repo; the integration test needs no other value than the default (Q-3). | REQ-5 | - | - |
+| Pass `SNAPSHOT_INTERVAL` through flatland-benchmarks' `docker-compose.yml` (`ai4realnet-orchestrator-railway` service), and pin or derive the integration test's expected snapshot keys. | Another repo; the integration test needs no other value than the default (Q-3). | REQ-5 | F-6 | - |
+| KPI-RS-058 loads its trajectories from `DATA_VOLUME` instead of `DATA_VOLUME_MOUNTPATH`. | A bug on `main`, unrelated to the interval. | - | F-1 | [#79](https://github.com/flatland-association/ai4realnet-orchestrators/issues/79) |
+| KPI-NF-045 reports the with-malfunction punctuality as `punctuality_1`. | A bug on `main` that changes a reported KPI value; its own PR. | - | F-2 | branch `fix/nf-045-no-malfunction-punctuality`, no PR yet |
 | Drive `flatland3_benchmarks` (flatland-benchmarks) from the same variable. | It already sets the interval via `ADDITIONAL_SUBMISSION_ARGS` (Q-4). | Q-4 | - | untracked |
 
 ## 2. Constraints
@@ -288,10 +290,19 @@ question) **Decided 2026-12-15:** a), no.
 
 *Findings from code reviews, PR comments and TODOs, with their status and the commits that fix them.*
 
-None yet.
+PR [#78](https://github.com/flatland-association/ai4realnet-orchestrators/pull/78), base `main` `7b0dac3`. No PR
+comments or reviews and no TODOs added (checked 2026-12-15 on `c2036b4`). Code review findings (F-1–F-7) were added on
+2026-12-15, at `c2036b4`; their line numbers refer to it (Claude Code's `/code-review` plus the custom checks).
 
 | Fixed | ID | Source | Category | Severity | Finding | Commit message |
 |---|---|---|---|---|---|---|
+| ✅ | F-3 | code review | test-coverage | low | `ai4realnet_orchestrators/railway/test_abstract_test_runner_railway.py:109-112`: `test_kpi_af_051_ignores_snapshot_interval` patches only the abstract module's `SNAPSHOT_INTERVAL`, to its default `"10"`; if AF-051 imported and used it, its own binding would be unpatched and the test would still pass. Fix: patch both modules (`raising=False` for AF-051's) to `"7"`. Fixed in a62a87e (S-2). | test(railway): make the KPI-AF-051 snapshot interval test fail if AF-051 follows SNAPSHOT_INTERVAL. |
+| ✅ | F-4 | code review | robustness | low | `ai4realnet_orchestrators/railway/test_abstract_test_runner_railway.py:51`: the fresh-interpreter tests find the package only when pytest runs from the repo root (`python -c` puts only the cwd on `sys.path`); from a subdirectory or an IDE they fail with `ModuleNotFoundError`. Fix: `cwd=` the repo root. Fixed in a62a87e (S-2). | test(railway): run the SNAPSHOT_INTERVAL import tests from the repo root, wherever pytest is started. |
+| ✅ | F-5 | code review | docs | low | `README.md:191`: the settings table doesn't say that the variables must reach the orchestrator's container: flatland-benchmarks' compose (`ai4realnet-orchestrator-railway`) passes no `SNAPSHOT_INTERVAL`, so exporting it on the host has no effect there. Fix: one sentence (set them in the container's environment, e.g. compose or helm values). Fixed in a62a87e (S-2). | docs(railway): say that the runner settings go into the orchestrator container's environment. |
+|  | F-1 | code review | bug | medium | `ai4realnet_orchestrators/railway/test_runner_kpi_rs_058_railway.py:28`: RS-058 loads its trajectory from `f"{DATA_VOLUME}/{data_dir}"`, but `DATA_VOLUME` is the Docker volume name (`${COMPOSE_PROJECT_NAME}_orchestrator-data` in flatland-benchmarks' compose) or unset (`None/...`), while `--data-dir` writes under `DATA_VOLUME_MOUNTPATH`. So `Trajectory.load_existing` fails and RS-058 can't produce a result; it has no integration test. On `main` as well. Open: follow-up [#79](https://github.com/flatland-association/ai4realnet-orchestrators/issues/79) (§1.4). | fix(railway): load KPI-RS-058's trajectories from the data volume's mount path. |
+|  | F-2 | code review | bug | medium | `ai4realnet_orchestrators/railway/test_runner_kpi_nf_045_railway.py:113,115,119`: `punctuality_1` ("no malfunction") is computed from `punctuality_tuples_with_malfunction`, the same input as `punctuality_2`, so the two are always equal and the no-malfunction punctuality is never reported; the logs of `success_rate_2` and `punctuality_2` also say "no malfunction". On `main` as well. Open: separate PR, branch `fix/nf-045-no-malfunction-punctuality` (§1.4). | fix(railway): compute KPI-NF-045's no-malfunction punctuality from the no-malfunction run. |
+|  | F-6 | code review | test-coverage | low | `ai4realnet_orchestrators/railway/integrationtests/test_containers_railway.py:79-134,190`: the integration test expects PF-026's exact snapshot keys and `serialised_state/` keys in both NF-045 runs, i.e. the default interval; it fails once the compose stack sets another `SNAPSHOT_INTERVAL`. Taken over by the compose follow-up (§1.4): pin `SNAPSHOT_INTERVAL=10` there or derive the keys. Open: follow-up (§1.4). | test(railway): pin the integration test's snapshot interval. |
+|  | F-7 | code review | design | low | `ai4realnet_orchestrators/railway/test_runner_kpi_nf_045_railway.py:36`: with `SNAPSHOT_INTERVAL` unset, NF-045's `no_malfunction` run now writes every 10th step instead of every step (flatland-rl's default `1`), so REQ-1's "nothing changes" doesn't hold for it (`/code-review` rated it important). Dropped: decided in Q-1 and stated in §8.2 and the PR's Summary; the KPI reads only the trajectory's tables, and the initial snapshot is still written. | - |
 
 ## 10. Glossary
 
@@ -314,6 +325,7 @@ None yet.
 | ID | Findings | Step | Category | Severity | Commit message | Commit(s) | Needs | Blocked by |
 |---|---|---|---|---|---|---|---|---|
 | ✅ S-1 | - | `SNAPSHOT_INTERVAL` setting with validation, used by every run of PF-026, DF-016, NF-045 and RS-058; unit tests; README table of the railway runner settings | feature | - | `feat(railway): make the trajectory snapshot interval configurable via SNAPSHOT_INTERVAL.` | c4c571c | - | - |
+| ✅ S-2 | F-3, F-4, F-5 | Review fixes: the AF-051 test patches AF-051's module too (to `"7"`); the import tests run from the repo root; the README says the settings go into the container's environment | test-coverage | low | `test(railway): harden the SNAPSHOT_INTERVAL tests and say where the runner settings are set.` | a62a87e | S-1 | - |
 
 ## 12. Change inventory
 
@@ -325,7 +337,7 @@ None yet.
 
 | File | Adds |
 |---|---|
-| `ai4realnet_orchestrators/railway/test_abstract_test_runner_railway.py` | Tests of `parse_snapshot_interval`, of reading it at import (fresh interpreter), and of the five runners' `--snapshot-interval` arg (`exec` stubbed with mockito). |
+| `ai4realnet_orchestrators/railway/test_abstract_test_runner_railway.py` | Tests of `parse_snapshot_interval`, of reading it at import (fresh interpreter, from the repo root), and of the five runners' `--snapshot-interval` arg (`exec` stubbed with mockito). |
 
 ### 12.2 Modified files
 
@@ -338,7 +350,7 @@ None yet.
 | `ai4realnet_orchestrators/railway/test_runner_kpi_df_016_railway.py` | Uses `SNAPSHOT_INTERVAL`. |
 | `ai4realnet_orchestrators/railway/test_runner_kpi_nf_045_railway.py` | Uses `SNAPSHOT_INTERVAL` in both runs (Q-1). |
 | `ai4realnet_orchestrators/railway/test_runner_kpi_rs_058_railway.py` | Uses `SNAPSHOT_INTERVAL`. |
-| `README.md` | Table of the railway runner settings, `SNAPSHOT_INTERVAL` among them (Q-3). |
+| `README.md` | Table of the railway runner settings, `SNAPSHOT_INTERVAL` among them (Q-3); set in the container's environment (S-2). |
 
 Unchanged on purpose: `test_runner_kpi_af_051_railway.py` (REQ-3), the S3 upload, flatland-benchmarks'
 `docker-compose.yml`, the helm values (§1.4).
