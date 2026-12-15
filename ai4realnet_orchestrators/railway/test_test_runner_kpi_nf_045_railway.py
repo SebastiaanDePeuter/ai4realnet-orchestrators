@@ -33,15 +33,29 @@ def _trajectory(rewards, success_rate, malfunction_agent=None):
 
 def test_punctuality_1_and_2_come_from_their_own_runs():
   runner = TestRunner_KPI_NF_045_Railway(test_id=TEST_ID, scenario_ids=[SCENARIO_ID], benchmark_id="some-benchmark")
-  when(runner).exec(ANY, ANY, ANY, ANY).thenReturn(None)
+  subdir = f"{SUBMISSION_ID}/{TEST_ID}/{SCENARIO_ID}"
+  exec_calls = {}
+
+  def record(generate_policy_args, scenario_id, submission_id, exec_subdir):
+    exec_calls[exec_subdir] = generate_policy_args
+
+  when(runner).exec(ANY, SCENARIO_ID, SUBMISSION_ID, ANY).thenAnswer(record)
   when(runner).upload_and_empty_local(submission_id=SUBMISSION_ID, scenario_id=SCENARIO_ID).thenReturn(None)
-  data_dir = f"{DATA_VOLUME_MOUNTPATH}/{SUBMISSION_ID}/{TEST_ID}/{SCENARIO_ID}"
+  data_dir = f"{DATA_VOLUME_MOUNTPATH}/{subdir}"
   when(Trajectory).load_existing(data_dir=Path(f"{data_dir}/no_malfunction"), ep_id=SCENARIO_ID).thenReturn(
     _trajectory(rewards=[(2, 2), (2, 2)], success_rate=1.0))
   when(Trajectory).load_existing(data_dir=Path(f"{data_dir}/with_malfunction"), ep_id=SCENARIO_ID).thenReturn(
     _trajectory(rewards=[(1, 2), (2, 2)], success_rate=0.5, malfunction_agent=0))
 
   scores = runner.run_scenario(SCENARIO_ID, SUBMISSION_ID)
+
+  # each run writes to its own folder, the one it is loaded from above, and only the second one has a malfunction
+  assert set(exec_calls) == {f"{subdir}/no_malfunction", f"{subdir}/with_malfunction"}
+  for run in ["no_malfunction", "with_malfunction"]:
+    args = exec_calls[f"{subdir}/{run}"]
+    assert args[args.index("--data-dir") + 1] == f"{data_dir}/{run}"
+  no_malfunction_args = exec_calls[f"{subdir}/no_malfunction"]
+  assert no_malfunction_args[no_malfunction_args.index("--effects-generator-pkg") + 1] == "flatland.core.effects_generator"
 
   assert scores["success_rate_1"] == 1.0
   assert scores["punctuality_1"] == 1.0
