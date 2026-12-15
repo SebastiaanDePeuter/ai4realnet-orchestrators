@@ -8,7 +8,7 @@ import numpy as np
 from flatland.envs.step_utils.states import TrainState
 from flatland.trajectories.trajectories import Trajectory
 
-from ai4realnet_orchestrators.railway.abstract_test_runner_railway import AbtractTestRunnerRailway
+from ai4realnet_orchestrators.railway.abstract_test_runner_railway import AbtractTestRunnerRailway, SNAPSHOT_INTERVAL
 
 DATA_VOLUME_MOUNTPATH = os.environ.get("DATA_VOLUME_MOUNTPATH", "/app/data")
 SCENARIOS_VOLUME_MOUNTPATH = os.environ.get("SCENARIOS_VOLUME_MOUNTPATH", "/app/scenarios")
@@ -32,7 +32,8 @@ class TestRunner_KPI_NF_045_Railway(AbtractTestRunnerRailway):
       "--malfunction-interval", "-1",
       "--effects-generator-pkg", "flatland.core.effects_generator", "--effects-generator-cls", "EffectsGenerator",
       "--ep-id", scenario_id,
-      "--env-path", f"{SCENARIOS_VOLUME_MOUNTPATH}/{env_path}"
+      "--env-path", f"{SCENARIOS_VOLUME_MOUNTPATH}/{env_path}",
+      "--snapshot-interval", SNAPSHOT_INTERVAL,
     ]
     self.exec(generate_policy_args_no_malfunction, scenario_id, submission_id, f"{submission_id}/{self.test_id}/{scenario_id}/no_malfunction")
 
@@ -53,7 +54,7 @@ class TestRunner_KPI_NF_045_Railway(AbtractTestRunnerRailway):
       "--effects-generator-kwargs", "condition_cls", "on_map_state_condition",
       "--ep-id", scenario_id,
       "--env-path", f"{SCENARIOS_VOLUME_MOUNTPATH}/{env_path}",
-      "--snapshot-interval", "10",
+      "--snapshot-interval", SNAPSHOT_INTERVAL,
     ]
     self.exec(generate_policy_args_one_malfunction, scenario_id, submission_id, f"{submission_id}/{self.test_id}/{scenario_id}/with_malfunction")
 

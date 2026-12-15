@@ -188,4 +188,22 @@ python -m celery -A ai4realnet_orchestrators.railway.orchestrator worker -l info
 See https://docs.celeryq.dev/en/stable/reference/cli.html#celery-worker for the available options to start a Celery worker.
 In particular, use `concurrency` option to determine the worker pool size.
 
+The railway test runners read these additional, optional environment variables once at startup (restart the worker
+after changing them):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DATA_VOLUME` | - | Docker volume for the trajectories, mounted into the submission's container (docker-in-docker). |
+| `SCENARIOS_VOLUME` | - | Docker volume with the scenarios, mounted into the submission's container (docker-in-docker). |
+| `DATA_VOLUME_MOUNTPATH` | `/app/data` | Where `DATA_VOLUME` is mounted, in the orchestrator's and the submission's container. |
+| `SCENARIOS_VOLUME_MOUNTPATH` | `/app/scenarios` | Where `SCENARIOS_VOLUME` is mounted. |
+| `SUDO` | `true` | Run the `docker` commands with `sudo`. |
+| `RAILWAY_ORCHESTRATOR_RUN_LOCAL` | `false` | `true`/`1`: run the policy in-process instead of in the submission's container (for local testing). |
+| `SNAPSHOT_INTERVAL` | `10` | Write a snapshot of the env (`outputs/serialised_state/*.pkl`) every N steps of a trajectory, uploaded with it; `0` writes none. Applies to KPI-PF-026, KPI-DF-016, KPI-NF-045 and KPI-RS-058; KPI-AF-051 never writes snapshots, as they would distort its timing. A negative or non-integer value fails at startup. |
+| `DLA_DATA_URL` | `ghcr.io/flatland-association/flatland-baselines-deadlock-avoidance-heuristic:v4.3.0-py3.12` | Image of the deadlock avoidance baseline that KPI-DF-016 compares the submission with. |
+| `KPI_AF_051_CPUS` | `4` | CPUs of the timed container of KPI-AF-051, the same for every submission. |
+| `KPI_AF_051_STARTUP_REPEATS` | `3` | One-step start-up runs per scenario of KPI-AF-051; the minimum is used. |
+| `S3_BUCKET`, `AI4REALNET_S3_UPLOAD_ROOT` | `aicrowd-production`, `ai4realnet/submissions/` | Where the trajectories are uploaded. |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL` | - | S3 credentials and endpoint. |
+
 
