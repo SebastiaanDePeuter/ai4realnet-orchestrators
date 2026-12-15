@@ -3,6 +3,7 @@ import logging
 import os
 from collections import defaultdict
 from pathlib import Path
+from typing import Tuple
 
 import numpy as np
 from flatland.envs.step_utils.states import TrainState
@@ -129,7 +130,7 @@ class TestRunner_KPI_NF_045_Railway(AbtractTestRunnerRailway):
     }
 
   @staticmethod
-  def load_scenario_data(scenario_id: str) -> str:
+  def load_scenario_data(scenario_id: str) -> Tuple[str, int]:
     return {
       'f84dcf0c-4bde-460b-9139-ea76e3694267': ['Test_00/Level_1.pkl', 22],
       '30286226-29a3-4aa6-8243-562b88967d76': ['Test_00/Level_4.pkl', 38],
