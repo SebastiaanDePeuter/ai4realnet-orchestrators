@@ -1,13 +1,14 @@
 import os
 import subprocess
 import sys
+from pathlib import Path
 from typing import Optional
 
 import pytest
 from mockito import ANY, unstub, when
 
-from ai4realnet_orchestrators.railway import abstract_test_runner_railway, test_runner_kpi_df_016_railway, test_runner_kpi_nf_045_railway, \
-  test_runner_kpi_pf_026_railway, test_runner_kpi_rs_058_railway
+from ai4realnet_orchestrators.railway import abstract_test_runner_railway, test_runner_kpi_af_051_railway, test_runner_kpi_df_016_railway, \
+  test_runner_kpi_nf_045_railway, test_runner_kpi_pf_026_railway, test_runner_kpi_rs_058_railway
 from ai4realnet_orchestrators.railway.abstract_test_runner_railway import parse_snapshot_interval
 from ai4realnet_orchestrators.railway.orchestrator_definitions import railway_orchestrator
 
@@ -48,7 +49,9 @@ def _import_with_snapshot_interval(value: Optional[str]) -> subprocess.Completed
   if value is not None:
     env["SNAPSHOT_INTERVAL"] = value
   code = "from ai4realnet_orchestrators.railway.abstract_test_runner_railway import SNAPSHOT_INTERVAL; print(SNAPSHOT_INTERVAL)"
-  return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+  # from the repo root, so the package is found wherever pytest is started
+  repo_root = Path(__file__).resolve().parents[2]
+  return subprocess.run([sys.executable, "-c", code], env=env, cwd=repo_root, capture_output=True, text=True)
 
 
 @pytest.mark.parametrize("value, expected", [(None, "10"), ("0", "0")])
@@ -107,6 +110,8 @@ def test_runner_passes_snapshot_interval(test_id, module, num_calls, snapshot_in
 
 
 def test_kpi_af_051_ignores_snapshot_interval(monkeypatch):
-  monkeypatch.setattr(abstract_test_runner_railway, "SNAPSHOT_INTERVAL", "10")
+  # AF-051 imports nothing of it today; patch its module too, so the test fails if it ever follows SNAPSHOT_INTERVAL
+  monkeypatch.setattr(abstract_test_runner_railway, "SNAPSHOT_INTERVAL", "7")
+  monkeypatch.setattr(test_runner_kpi_af_051_railway, "SNAPSHOT_INTERVAL", "7", raising=False)
   calls = _record_exec_calls(KPI_AF_051_RAILWAY, 1)
   assert _snapshot_interval(calls[0]) == "0"

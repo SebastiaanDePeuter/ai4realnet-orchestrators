@@ -189,7 +189,8 @@ See https://docs.celeryq.dev/en/stable/reference/cli.html#celery-worker for the 
 In particular, use `concurrency` option to determine the worker pool size.
 
 The railway test runners read these additional, optional environment variables once at startup (restart the worker
-after changing them):
+after changing them). Set them in the orchestrator container's environment (e.g. docker compose or helm values), not
+only on the host:
 
 | Variable | Default | Meaning |
 |---|---|---|
