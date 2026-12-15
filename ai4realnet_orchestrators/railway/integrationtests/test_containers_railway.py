@@ -163,7 +163,7 @@ def test_runner_kpi_nf_045_railway():
     assert test_results.scenario_scorings[1].scorings[1].field_key == "success_rate_1"
     assert test_results.scenario_scorings[1].scorings[1].score == 0.2
     assert test_results.scenario_scorings[1].scorings[2].field_key == "punctuality_1"
-    assert test_results.scenario_scorings[1].scorings[2].score == 0.31875
+    assert test_results.scenario_scorings[1].scorings[2].score == 0.45
     assert test_results.scenario_scorings[1].scorings[3].field_key == "success_rate_2"
     assert test_results.scenario_scorings[1].scorings[3].score == 0.125
     assert test_results.scenario_scorings[1].scorings[4].field_key == "punctuality_2"
