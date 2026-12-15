@@ -166,7 +166,7 @@ No visible change, no screenshots. New unit test module `railway/test_abstract_t
 | REQ-3 | AF-051 stays `0` | `test_kpi_af_051_ignores_snapshot_interval` | ✅ | - |
 | REQ-4 | Bad value fails at startup | `test_parse_snapshot_interval_rejects_invalid` (`"-1"`, `"ten"`, `"1.5"`, `" "`), `test_invalid_snapshot_interval_fails_at_import` | ✅ | - |
 | REQ-5 | Documented | README table of the railway runner settings (Q-3), review | ✅ | - |
-| NFR-1 | Backwards compatible | Railway unit tests (`pytest -m "not integration" ai4realnet_orchestrators/railway`: 115 passed, 2026-12-15, locally); CI integration test once pushed | ✅ unit, 💡 CI | - |
+| NFR-1 | Backwards compatible | Railway unit tests (`pytest -m "not integration" ai4realnet_orchestrators/railway`: 115 passed, 2026-12-15, locally); CI on `c2036b4`: all jobs passed, including the railway integration test | ✅ | - |
 | NFR-2 | Fail fast | `test_invalid_snapshot_interval_fails_at_import` | ✅ | - |
 
 ### 4.3 `SNAPSHOT_INTERVAL` setting (REQ-1–REQ-4; Q-1, Q-2)
