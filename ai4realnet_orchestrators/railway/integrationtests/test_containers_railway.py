@@ -143,8 +143,6 @@ def test_runner_kpi_nf_045_railway():
   submission_data_url = "ghcr.io/flatland-association/flatland-baselines-deadlock-avoidance-heuristic:v4.3.0-py3.12"  # Celery: passed in "submission_data_url" key of kwargs when Celery task is submitted
 
   def _verify_kpi_nf_045(test_results):
-    tr = test_results.body[0]
-  
     assert len(test_results.body) == 1
     test_results = test_results.body[0]
 
