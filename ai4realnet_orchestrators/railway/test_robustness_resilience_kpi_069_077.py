@@ -8,17 +8,11 @@ policy that never moves a train would not have caught that.
 """
 
 import math
-import os
 import pickle
-import sys
 
 import pytest
 
-RAILWAY_DIR = os.path.dirname(os.path.abspath(__file__))
-if RAILWAY_DIR not in sys.path:
-    sys.path.insert(0, RAILWAY_DIR)
-
-from test_runner_robustness_resilience_kpi_069_077 import (  # noqa: E402
+from ai4realnet_orchestrators.railway.test_runner_robustness_resilience_kpi_069_077 import (
     KPI_MAPPING,
     MultiAttackerRobustnessTestRunner,
 )
