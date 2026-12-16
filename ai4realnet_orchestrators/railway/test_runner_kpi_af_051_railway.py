@@ -20,7 +20,8 @@ RAILWAY_ORCHESTRATOR_RUN_LOCAL = os.environ.get("RAILWAY_ORCHESTRATOR_RUN_LOCAL"
 
 # Fixed CPU budget for the timed container, so that every submission gets the same compute.
 CPUS = os.environ.get("KPI_AF_051_CPUS", "4")
-# Number of one-step start-up runs per scenario; the minimum is used, as timing noise only ever adds time.
+# Number of one-step start-up runs per scenario (the minimum is used, as timing noise only ever adds time),
+# and the most full runs per scenario while a full run is no longer than start-up.
 STARTUP_REPEATS = int(os.environ.get("KPI_AF_051_STARTUP_REPEATS", "3"))
 
 logger = logging.getLogger(__name__)
