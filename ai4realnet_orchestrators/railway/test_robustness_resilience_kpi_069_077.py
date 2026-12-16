@@ -8,13 +8,32 @@ policy that never moves a train would not have caught that.
 """
 
 import math
+import os
 import pickle
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Optional
 
 import pytest
+import requests
+from mockito import mock, unstub, verify, when
 
+from ai4realnet_orchestrators.orchestrator import (
+    STATUS_POST_TIMEOUT,
+    Orchestrator,
+    SubmissionsSubmissionIdsStatusesPostRequest,
+    TaskExecutionError,
+)
+from ai4realnet_orchestrators.railway import test_runner_robustness_resilience_kpi_069_077 as runner_module
 from ai4realnet_orchestrators.railway.test_runner_robustness_resilience_kpi_069_077 import (
     KPI_MAPPING,
+    TRUSTED_URL_REGEX_ENV,
+    UNTRUSTED_URL_MESSAGE,
     MultiAttackerRobustnessTestRunner,
+    is_trusted_submission_data_url,
+    parse_trusted_url_regex,
 )
 
 # KPI-VF-073 and its scenario (see run_local_robustness_resilience_kpi_069_077.py).
@@ -31,18 +50,37 @@ class ForwardPolicy:
         return {h: 2 for h in handles}
 
 
+class MarkerPayload:
+    """A pickle that creates a file when unpickled: shows whether a submission was unpickled at all."""
+
+    def __init__(self, marker: Path):
+        self.marker = marker
+
+    def __reduce__(self):
+        return Path.touch, (self.marker,)
+
+
+@pytest.fixture(autouse=True)
+def _unstub():
+    yield
+    unstub()
+
+
 @pytest.fixture
-def pkl_submission(tmp_path):
+def pkl_submission(tmp_path, monkeypatch):
     path = tmp_path / "forward.pkl"
     with open(path, "wb") as f:
         pickle.dump(ForwardPolicy(), f)
+    monkeypatch.setattr(runner_module, "TRUSTED_SUBMISSION_DATA_URL_REGEX", re.compile(re.escape(str(path))))
     return str(path)
 
 
+def _runner() -> MultiAttackerRobustnessTestRunner:
+    return MultiAttackerRobustnessTestRunner(test_id=TEST_ID, scenario_ids=[SCENARIO_ID], benchmark_id=BENCHMARK_ID)
+
+
 def test_pkl_submission_is_evaluated(pkl_submission):
-    runner = MultiAttackerRobustnessTestRunner(
-        test_id=TEST_ID, scenario_ids=[SCENARIO_ID], benchmark_id=BENCHMARK_ID,
-    )
+    runner = _runner()
     runner.NUM_EPISODES = 1
     runner._initialize_framework()
     runner.init(submission_data_url=pkl_submission, submission_id=SUBMISSION_ID)
@@ -53,3 +91,157 @@ def test_pkl_submission_is_evaluated(pkl_submission):
     metrics = runner._metrics_cache[f"{SCENARIO_ID}_{SUBMISSION_ID}"]
     for info in KPI_MAPPING.values():
         assert metrics.get(info["metric_key"]) is not None, info["name"]
+
+
+# ----------------------------------------------------------------------------
+# Trusted submission data URLs (ROBUSTNESS_TRUSTED_SUBMISSION_DATA_URL_REGEX, issue #83)
+# ----------------------------------------------------------------------------
+
+TRUSTED_URL = "https://minio.example.org/trusted-agents/forward.pkl"
+TRUSTED_PATH = "/opt/trusted-agents/forward.pkl"
+# the only two values allowed: one URL and one absolute UNIX path
+TRUSTED_REGEX = r"https://minio\.example\.org/trusted-agents/forward\.pkl|/opt/trusted-agents/forward\.pkl"
+
+
+@pytest.mark.parametrize("value", [None, "", " "])
+def test_parse_trusted_url_regex_unset_allows_nothing(value):
+    pattern = parse_trusted_url_regex(value)
+    assert pattern is None
+    assert not is_trusted_submission_data_url(TRUSTED_URL, pattern)
+    assert not is_trusted_submission_data_url(TRUSTED_PATH, pattern)
+
+
+def test_parse_trusted_url_regex_rejects_invalid():
+    with pytest.raises(ValueError, match=rf"{TRUSTED_URL_REGEX_ENV} is not a valid regular expression"):
+        parse_trusted_url_regex("(")
+
+
+@pytest.mark.parametrize("url", [TRUSTED_URL, TRUSTED_PATH])
+def test_trusted_url_regex_allows_the_url_and_the_path(url):
+    assert is_trusted_submission_data_url(url, parse_trusted_url_regex(TRUSTED_REGEX))
+
+
+@pytest.mark.parametrize("url", [
+    # other files at the trusted locations
+    "https://minio.example.org/trusted-agents/other.pkl",
+    "/opt/trusted-agents/other.pkl",
+    # the trusted values with something before or after: the whole value must match
+    TRUSTED_URL + "?x=1",
+    "https://evil.example.com/?u=" + TRUSTED_URL,
+    "http://minio.example.org/trusted-agents/forward.pkl",
+    "/tmp" + TRUSTED_PATH,
+    TRUSTED_PATH + ".zip",
+    # the path relative or as a file URL, the URL's dots as any character
+    "opt/trusted-agents/forward.pkl",
+    "file://" + TRUSTED_PATH,
+    "https://minioXexample.org/trusted-agents/forward.pkl",
+])
+def test_trusted_url_regex_rejects_everything_else(url):
+    assert not is_trusted_submission_data_url(url, parse_trusted_url_regex(TRUSTED_REGEX))
+
+
+@pytest.fixture
+def trusted_file(tmp_path, monkeypatch):
+    """A real absolute UNIX path, and a pattern that allows only it and TRUSTED_URL."""
+    path = tmp_path / "trusted-agents" / "forward.pkl"
+    path.parent.mkdir()
+    with open(path, "wb") as f:
+        pickle.dump(ForwardPolicy(), f)
+    pattern = parse_trusted_url_regex(f"{re.escape(TRUSTED_URL)}|{re.escape(str(path))}")
+    monkeypatch.setattr(runner_module, "TRUSTED_SUBMISSION_DATA_URL_REGEX", pattern)
+    return str(path)
+
+
+def test_init_loads_the_trusted_url(trusted_file):
+    response = mock({"content": pickle.dumps(ForwardPolicy()), "status_code": 200})
+    when(response).raise_for_status().thenReturn(None)
+    when(requests).get(TRUSTED_URL, timeout=300).thenReturn(response)
+    runner = _runner()
+    runner.init(submission_data_url=TRUSTED_URL, submission_id=SUBMISSION_ID)
+    assert runner._defender_agent is not None
+    verify(requests, times=1).get(TRUSTED_URL, timeout=300)
+
+
+def test_init_loads_the_trusted_path(trusted_file):
+    assert os.path.isabs(trusted_file)
+    runner = _runner()
+    runner.init(submission_data_url=trusted_file, submission_id=SUBMISSION_ID)
+    assert runner._defender_agent is not None
+
+
+@pytest.mark.parametrize("name", ["untrusted.pkl", "untrusted.zip", "untrusted"])
+def test_init_rejects_an_untrusted_path_without_unpickling(trusted_file, tmp_path, name):
+    marker = tmp_path / "unpickled"
+    path = tmp_path / name
+    with open(path, "wb") as f:
+        pickle.dump(MarkerPayload(marker), f)
+    with pytest.raises(TaskExecutionError) as e:
+        _runner().init(submission_data_url=str(path), submission_id=SUBMISSION_ID)
+    assert e.value.message == UNTRUSTED_URL_MESSAGE
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("url", [
+    "https://evil.example.com/agent.pkl",
+    "https://evil.example.com/agent.zip",
+    TRUSTED_URL + "?x=1",
+])
+def test_init_rejects_an_untrusted_url_without_downloading(trusted_file, url):
+    when(requests).get(...).thenRaise(AssertionError("must not download"))
+    with pytest.raises(TaskExecutionError) as e:
+        _runner().init(submission_data_url=url, submission_id=SUBMISSION_ID)
+    assert e.value.message == UNTRUSTED_URL_MESSAGE
+    verify(requests, times=0).get(...)
+
+
+def test_init_rejects_everything_when_unset(monkeypatch, tmp_path):
+    monkeypatch.setattr(runner_module, "TRUSTED_SUBMISSION_DATA_URL_REGEX", None)
+    path = tmp_path / "forward.pkl"
+    with open(path, "wb") as f:
+        pickle.dump(ForwardPolicy(), f)
+    for url in (TRUSTED_URL, TRUSTED_PATH, str(path)):
+        with pytest.raises(TaskExecutionError):
+            _runner().init(submission_data_url=url, submission_id=SUBMISSION_ID)
+
+
+@pytest.mark.skipif(SubmissionsSubmissionIdsStatusesPostRequest is None, reason="fab-clientlib without the statuses API")
+def test_orchestrator_posts_the_untrusted_message_to_fab(trusted_file):
+    """The feedback to the submitter: Orchestrator.run posts the runner's message as the FAILURE status."""
+    fab = mock()
+    orchestrator = Orchestrator(test_runners={TEST_ID: _runner()})
+    with pytest.raises(TaskExecutionError):
+        orchestrator.run(SUBMISSION_ID, "https://evil.example.com/agent.pkl", [TEST_ID], fab=fab)
+    failure = SubmissionsSubmissionIdsStatusesPostRequest(status="FAILURE", message=UNTRUSTED_URL_MESSAGE)
+    verify(fab).submissions_submission_ids_statuses_post([SUBMISSION_ID], failure, _request_timeout=STATUS_POST_TIMEOUT)
+    verify(fab, times=0).results_submissions_submission_id_tests_test_ids_post(...)
+
+
+def test_untrusted_message_asks_to_contact_the_administrator():
+    assert "not allowed" in UNTRUSTED_URL_MESSAGE
+    assert "contact the administrator" in UNTRUSTED_URL_MESSAGE
+
+
+def _import_with_trusted_regex(value: Optional[str]) -> subprocess.CompletedProcess:
+    """Imports the module in a fresh interpreter, as the Celery worker does at startup."""
+    env = {k: v for k, v in os.environ.items() if k != TRUSTED_URL_REGEX_ENV}
+    if value is not None:
+        env[TRUSTED_URL_REGEX_ENV] = value
+    code = (
+        "from ai4realnet_orchestrators.railway.test_runner_robustness_resilience_kpi_069_077 import "
+        "TRUSTED_SUBMISSION_DATA_URL_REGEX as p; print(None if p is None else p.pattern)"
+    )
+    repo_root = Path(__file__).resolve().parents[2]
+    return subprocess.run([sys.executable, "-c", code], env=env, cwd=repo_root, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("value, expected", [(None, "None"), ("", "None"), (TRUSTED_REGEX, TRUSTED_REGEX)])
+def test_trusted_regex_read_from_env_at_import(value, expected):
+    result = _import_with_trusted_regex(value)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines()[-1] == expected
+
+
+def test_invalid_trusted_regex_fails_at_import():
+    result = _import_with_trusted_regex("(")
+    assert result.returncode != 0
+    assert f"{TRUSTED_URL_REGEX_ENV} is not a valid regular expression" in result.stderr

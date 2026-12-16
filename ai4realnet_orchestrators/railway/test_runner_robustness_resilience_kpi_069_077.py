@@ -28,10 +28,11 @@ import logging
 import os
 import sys
 import pickle
+import re
 import tempfile
 import zipfile
 import requests
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -51,7 +52,43 @@ from test_runner import TestRunner
 # KPI-RF-078 target; defined next to the metric it belongs to.
 from evaluation_framework.metrics import REWARD_PER_ACTION_TARGET_RATIO
 
+from ai4realnet_orchestrators.orchestrator import TaskExecutionError
+
 logger = logging.getLogger(__name__)
+
+# ============================================================================
+# Trusted submission data URLs (issue #83)
+# ============================================================================
+
+TRUSTED_URL_REGEX_ENV = "ROBUSTNESS_TRUSTED_SUBMISSION_DATA_URL_REGEX"
+
+UNTRUSTED_URL_MESSAGE = (
+    "The submission data URL is not allowed for the robustness/resilience KPIs. "
+    "Please contact the administrator."
+)
+
+
+def parse_trusted_url_regex(value: Optional[str]) -> Optional["re.Pattern[str]"]:
+    """
+    The pattern of submission data URLs (or local paths) these KPIs may load, from
+    ROBUSTNESS_TRUSTED_SUBMISSION_DATA_URL_REGEX. None (unset or blank) allows none: the
+    runner unpickles submissions in the orchestrator's process (issue #83), so it fails closed.
+    """
+    if value is None or value.strip() == "":
+        return None
+    try:
+        return re.compile(value)
+    except re.error as e:
+        raise ValueError(f"{TRUSTED_URL_REGEX_ENV} is not a valid regular expression: {e}") from e
+
+
+def is_trusted_submission_data_url(url: str, pattern: Optional["re.Pattern[str]"]) -> bool:
+    """The whole URL must match, so a trusted location in a query string or after another host doesn't pass."""
+    return pattern is not None and pattern.fullmatch(url) is not None
+
+
+# read at import, so an invalid pattern stops the worker at startup
+TRUSTED_SUBMISSION_DATA_URL_REGEX = parse_trusted_url_regex(os.environ.get(TRUSTED_URL_REGEX_ENV))
 
 # ============================================================================
 # KPI ID Mapping
@@ -267,6 +304,10 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
                 )
                 self._use_baseline_defender = True
                 self._defender_agent = None
+            elif not is_trusted_submission_data_url(submission_data_url, TRUSTED_SUBMISSION_DATA_URL_REGEX):
+                # before any download or unpickling; the URL itself stays in the log, not in the message to FAB
+                logger.warning(f"Submission data URL not allowed by {TRUSTED_URL_REGEX_ENV}: {submission_data_url}")
+                raise TaskExecutionError(message=UNTRUSTED_URL_MESSAGE, status={"orchestrator": "FAILED"})
             elif submission_data_url.endswith('.pkl'):
                 self._defender_agent = self._load_agent_from_pickle(submission_data_url)
             elif submission_data_url.endswith('.zip'):
