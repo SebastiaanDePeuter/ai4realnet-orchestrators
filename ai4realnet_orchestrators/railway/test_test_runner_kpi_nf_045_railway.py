@@ -56,6 +56,8 @@ def test_punctuality_1_and_2_come_from_their_own_runs():
     assert args[args.index("--data-dir") + 1] == f"{data_dir}/{run}"
   no_malfunction_args = exec_calls[f"{subdir}/no_malfunction"]
   assert no_malfunction_args[no_malfunction_args.index("--effects-generator-pkg") + 1] == "flatland.core.effects_generator"
+  with_malfunction_args = exec_calls[f"{subdir}/with_malfunction"]
+  assert with_malfunction_args[with_malfunction_args.index("--effects-generator-cls") + 1] == "ConditionalMalfunctionEffectsGenerator"
 
   assert scores["success_rate_1"] == 1.0
   assert scores["punctuality_1"] == 1.0
