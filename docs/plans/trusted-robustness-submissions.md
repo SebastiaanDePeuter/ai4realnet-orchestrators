@@ -1,6 +1,6 @@
 # Railway: run the robustness/resilience KPIs only on submission data URLs matched by `ROBUSTNESS_TRUSTED_SUBMISSION_DATA_URL_REGEX` (#83)
 
-> **Status:** plan of 2026-12-16, built on 2026-12-16 (ec16cf6, df97b58); review findings F-1–F-3 fixed, F-4–F-7 open (§9.3). Based on `main` `42d442a` (local `origin/main` as of the user's last fetch,
+> **Status:** plan of 2026-12-16, built on 2026-12-16 (ec16cf6, df97b58); review findings F-1–F-5 fixed, F-6–F-7 dropped (§9.3). Based on `main` `42d442a` (local `origin/main` as of the user's last fetch,
 > equal to the remote head). Issue [#83](https://github.com/flatland-association/ai4realnet-orchestrators/issues/83)
 > ("Robustness/resilience KPIs (KPI-DF-069 to KPI-RF-078) run submitted code inside the orchestrator process",
 > chenkins). Branch `83-trusted-robustness-submissions`, PR
@@ -181,7 +181,7 @@ Screenshots: none, nothing visible changes; checked by unit tests in
 | REQ-3 | Whole URL must match | the two-value pattern rejects other files at both locations, the URL with a query or behind another host, `http`, the path under `/tmp`, a relative path, `file://`, `.` as any character | ✅ | - |
 | REQ-4 | Documented | `README.md` settings table | ✅ | - |
 | NFR-1 | Fail closed | unset, empty or blank: nothing allowed, also a local `.pkl`; read at import in a fresh interpreter, an invalid pattern stops it | ✅ | - |
-| NFR-2 | Other KPIs unchanged | railway unit tests and `test_orchestrator.py`: 190 passed, 5 skipped (locally with `fab-clientlib` 0.19.2, 2026-12-16); the integration tests in CI | 💡 CI | - |
+| NFR-2 | Other KPIs unchanged | railway unit tests and `test_orchestrator.py`: 202 passed, 5 skipped (locally with `fab-clientlib` 0.19.2, 2026-12-16, at c2bad98); the integration tests in CI | 💡 CI | - |
 
 ### 4.3 The trusted-URL check (REQ-1 to REQ-3; Q-1, Q-2, Q-3)
 
@@ -195,7 +195,7 @@ Screenshots: none, nothing visible changes; checked by unit tests in
 - Local paths (`os.path.exists(url)`) are checked the same way (Q-3).
 - Unchanged: `None` (baseline fixture, for development) and Docker URLs (still refused).
 
-### 4.4 Code review findings (F-1–F-7; S-3–S-9)
+### 4.4 Code review findings (F-1–F-7; S-3–S-7)
 
 - **Dot segments (F-1, S-3):** a URL or path with a `.` or `..` segment, also percent-encoded, is never trusted.
   `requests` removes such segments before sending, and the file system resolves them, so the checked string and the
@@ -203,7 +203,7 @@ Screenshots: none, nothing visible changes; checked by unit tests in
 - **Local runs (F-2, S-4):** the developer's own `--agent` file is trusted by the script itself (the escaped path as
   the pattern), so local runs need no setting.
 - **Docker (F-3, S-5):** Docker URLs keep their "not supported" error, as they never load anything (§4.3).
-- S-6 to S-9 change tests, comments and names only.
+- S-6 and S-7 change a test and comments only; F-6 and F-7 are dropped.
 
 ## 5. Building block view
 
@@ -298,19 +298,19 @@ only `http(s)` URLs.
 
 PR [#86](https://github.com/flatland-association/ai4realnet-orchestrators/pull/86), based on `main` 42d442a. Code review
 findings (F-1–F-7) were added on 2026-12-16, at df97b58; their line numbers refer to it. PR #86 has no review or
-conversation comments, and no TODOs are added. Fixed: ✅ fixed, ⏭️ taken over by a follow-up (§1.4), empty: open.
+conversation comments, and no TODOs are added. Fixed: ✅ fixed, ⏭️ taken over by a follow-up (§1.4), — dropped, empty: open.
 
 | Fixed | ID | Source | Category | Severity | Finding | Commit message |
 |---|---|---|---|---|---|---|
 | ✅ | F-1 | code review | security | high | `ai4realnet_orchestrators/railway/test_runner_robustness_resilience_kpi_069_077.py:307,854,860,894,898`: the pattern is matched against the raw URL, but `requests` (urllib3 2.8.0) removes `..` segments before sending, and `os.path.exists`/`open` resolve them for local paths. With a wildcard pattern such as `https://minio\.example\.org/trusted-agents/.+\.pkl` (the example in §2.2), `https://minio.example.org/trusted-agents/../uploads/evil.pkl` passes and the runner downloads and unpickles `/uploads/evil.pkl`. Fix: reject URLs and paths with `.` or `..` segments (also percent-encoded) before matching; use `[^/]+` in the §2.2 example. Fixed in f970dfa (S-3). | fix(railway): reject submission data URLs with dot segments before matching the trusted pattern. |
 | ✅ | F-2 | code review | bug | medium | `ai4realnet_orchestrators/railway/run_local_robustness_resilience_kpi_069_077.py:180`: with the variable unset, `--agent my.pkl` now fails with "Please contact the administrator" (run on 2026-12-16), and the script's usage doesn't mention the variable. §12 says "local runs set the variable", which nothing does. Fix: the script trusts the one path given by `--agent` (pattern `re.escape(agent_path)`), and its docstring says so. Fixed in 407f156 (S-4). | fix(railway): let the local robustness script trust the agent file it is given. |
 | ✅ | F-3 | code review | bug | low | `ai4realnet_orchestrators/railway/test_runner_robustness_resilience_kpi_069_077.py:307-316`: Docker URLs that don't match the pattern now get "not allowed … contact the administrator" instead of "Docker agent loading is not supported"; §4.3 says Docker URLs are unchanged. Fix: check the Docker branch before the trust check (it never downloads or unpickles). Fixed in 59c3731 (S-5). | fix(railway): keep the unsupported-Docker message for Docker submissions to the robustness KPIs. |
-|  | F-4 | code review | test-coverage | low | `ai4realnet_orchestrators/railway/test_robustness_resilience_kpi_069_077.py:194-201`: `test_init_rejects_everything_when_unset` stubs no download and checks no message, so with a broken check it would try to reach `minio.example.org` (up to the 300 s timeout) and could pass on another error raised as `TaskExecutionError`. Fix: stub `requests.get` to raise, and assert `UNTRUSTED_URL_MESSAGE`. Open: planned in S-6. | test(railway): check the message and that nothing is downloaded when no pattern is set. |
-|  | F-5 | code review | docs | low | `ai4realnet_orchestrators/railway/test_runner_robustness_resilience_kpi_069_077.py:60,75`, `ai4realnet_orchestrators/railway/test_robustness_resilience_kpi_069_077.py:97`: code comments name issue #83, which this PR closes; the repo removes issue numbers from code (fa30b92, 8646d4f). Fix: describe the reason without the number; the `README.md:204` link may stay as background. Open: planned in S-7. | docs(railway): describe the in-process unpickling risk without the issue number. |
-|  | F-6 | code review | design | low | `ai4realnet_orchestrators/railway/test_runner_robustness_resilience_kpi_069_077.py:854-870,894-903`, `ai4realnet_orchestrators/railway/test_robustness_resilience_kpi_069_077.py:71-73,144-146,172-174,197-199`: `_load_agent_from_pickle` and `_load_agent_from_zip` repeat the same local-path-or-download code, and the tests repeat the same pickle-writing lines four times. Fix: a `_fetch_submission(url, suffix)` returning a local path and whether to delete it (the one place where F-1's check could also live), and a `_write_pickle(path, obj)` test helper. Open: planned in S-8. | refactor(railway): fetch robustness submissions in one place. |
-|  | F-7 | code review | naming | low | `ai4realnet_orchestrators/railway/test_runner_robustness_resilience_kpi_069_077.py:63,72,85,89`: one concept, three names: `TRUSTED_URL_REGEX_ENV`, `parse_trusted_url_regex`, `TRUSTED_SUBMISSION_DATA_URL_REGEX`, `is_trusted_submission_data_url`; `SNAPSHOT_INTERVAL` names its parser after the variable (`parse_snapshot_interval`). Fix: `parse_trusted_submission_data_url_regex` and `TRUSTED_SUBMISSION_DATA_URL_REGEX_ENV`. Open: planned in S-9. | refactor(railway): name the trusted-URL helpers after their setting. |
+| ✅ | F-4 | code review | test-coverage | low | `ai4realnet_orchestrators/railway/test_robustness_resilience_kpi_069_077.py:194-201`: `test_init_rejects_everything_when_unset` stubs no download and checks no message, so with a broken check it would try to reach `minio.example.org` (up to the 300 s timeout) and could pass on another error raised as `TaskExecutionError`. Fix: stub `requests.get` to raise, and assert `UNTRUSTED_URL_MESSAGE`. Fixed in 3d19616 (S-6). | test(railway): check the message and that nothing is downloaded when no pattern is set. |
+| ✅ | F-5 | code review | docs | low | `ai4realnet_orchestrators/railway/test_runner_robustness_resilience_kpi_069_077.py:60,75`, `ai4realnet_orchestrators/railway/test_robustness_resilience_kpi_069_077.py:97`: code comments name issue #83, which this PR closes; the repo removes issue numbers from code (fa30b92, 8646d4f). Fix: describe the reason without the number; the `README.md:204` link may stay as background. Fixed in c2bad98 (S-7). | docs(railway): describe the in-process unpickling risk without the issue number. |
+| — | F-6 | code review | design | low | `ai4realnet_orchestrators/railway/test_runner_robustness_resilience_kpi_069_077.py:854-870,894-903`, `ai4realnet_orchestrators/railway/test_robustness_resilience_kpi_069_077.py:71-73,144-146,172-174,197-199`: `_load_agent_from_pickle` and `_load_agent_from_zip` repeat the same local-path-or-download code, and the tests repeat the same pickle-writing lines four times. Fix: a `_fetch_submission(url, suffix)` returning a local path and whether to delete it (the one place where F-1's check could also live), and a `_write_pickle(path, obj)` test helper. Dropped: kept as is (chenkins, 2026-12-16). | refactor(railway): fetch robustness submissions in one place. |
+| — | F-7 | code review | naming | low | `ai4realnet_orchestrators/railway/test_runner_robustness_resilience_kpi_069_077.py:63,72,85,89`: one concept, three names: `TRUSTED_URL_REGEX_ENV`, `parse_trusted_url_regex`, `TRUSTED_SUBMISSION_DATA_URL_REGEX`, `is_trusted_submission_data_url`; `SNAPSHOT_INTERVAL` names its parser after the variable (`parse_snapshot_interval`). Fix: `parse_trusted_submission_data_url_regex` and `TRUSTED_SUBMISSION_DATA_URL_REGEX_ENV`. Dropped: kept as is (chenkins, 2026-12-16). | refactor(railway): name the trusted-URL helpers after their setting. |
 
-**Issue references:** PR #86 closes #83; code comments still name it (F-5).
+**Issue references:** PR #86 closes #83; no code comment names it since c2bad98 (F-5). The `README.md` link stays as background.
 
 ## 10. Glossary
 
@@ -339,7 +339,7 @@ conversation comments, and no TODOs are added. Fixed: ✅ fixed, ⏭️ taken ov
 | ✅ S-1 | - | This plan. | docs | low | docs(plans): plan running the robustness KPIs only on trusted submission data URLs. | ec16cf6 | - | - |
 | ✅ S-2 | - | The trusted-URL check in `init` before any loader, the pattern read at startup, tests (§4.2), `README.md` row; breaking for deployments (§8.2). | security | high | feat(railway): run the robustness/resilience KPIs only on submission data URLs matched by ROBUSTNESS_TRUSTED_SUBMISSION_DATA_URL_REGEX. | df97b58 | S-1 | - |
 
-#### Phase 2: code review findings 💡
+#### Phase 2: code review findings ✅
 
 Design in §4.4.
 
@@ -348,10 +348,8 @@ Design in §4.4.
 | ✅ S-3 | F-1 | Reject `.`/`..` segments (also percent-encoded) of URLs and paths before matching; tests with a wildcard pattern; `[^/]+` in the §2.2 example. | security | high | fix(railway): reject submission data URLs with dot segments before matching the trusted pattern. | f970dfa | S-2 | - |
 | ✅ S-4 | F-2 | The local script trusts the one file given with `--agent`; its docstring says so. | bug | medium | fix(railway): let the local robustness script trust the agent file it is given. | 407f156 | S-2 | - |
 | ✅ S-5 | F-3 | Docker URLs are refused as unsupported before the trust check; a test. | bug | low | fix(railway): keep the unsupported-Docker message for Docker submissions to the robustness KPIs. | 59c3731 | S-2 | - |
-| 💡 S-6 | F-4 | The unset test stubs the download and checks the message. | test-coverage | low | test(railway): check the message and that nothing is downloaded when no pattern is set. |  | S-2 | - |
-| 💡 S-7 | F-5 | Code comments describe the in-process unpickling risk without the issue number. | docs | low | docs(railway): describe the in-process unpickling risk without the issue number. |  | S-2 | - |
-| 💡 S-8 | F-6 | `_fetch_submission(url, suffix)` shared by the pickle and zip loaders; a `_write_pickle` test helper. | design | low | refactor(railway): fetch robustness submissions in one place. |  | S-2 | - |
-| 💡 S-9 | F-7 | Rename the helpers after the setting (`parse_trusted_submission_data_url_regex`, `TRUSTED_SUBMISSION_DATA_URL_REGEX_ENV`). | naming | low | refactor(railway): name the trusted-URL helpers after their setting. |  | S-2 | - |
+| ✅ S-6 | F-4 | The unset test stubs the download and checks the message. | test-coverage | low | test(railway): check the message and that nothing is downloaded when no pattern is set. | 3d19616 | S-2 | - |
+| ✅ S-7 | F-5 | Code comments describe the in-process unpickling risk without the issue number. | docs | low | docs(railway): describe the in-process unpickling risk without the issue number. | c2bad98 | S-2 | - |
 
 ## 12. Change inventory
 
@@ -376,5 +374,5 @@ Design in §4.4.
 | `README.md` | `ROBUSTNESS_TRUSTED_SUBMISSION_DATA_URL_REGEX` in the settings table. |
 
 Unchanged on purpose: `orchestrator.py`, the other railway runners, FAB, the Celery payload. S-4 changes
-`run_local_robustness_resilience_kpi_069_077.py` (trusts its `--agent` file); S-8 merges the download code of
-`_load_agent_from_pickle`/`_load_agent_from_zip`.
+`run_local_robustness_resilience_kpi_069_077.py` (trusts its `--agent` file); the loaders `_load_agent_from_pickle`/
+`_load_agent_from_zip` keep their own download code (F-6 dropped).
