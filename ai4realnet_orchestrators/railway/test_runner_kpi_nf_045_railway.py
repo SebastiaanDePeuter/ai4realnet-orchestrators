@@ -131,7 +131,7 @@ class TestRunner_KPI_NF_045_Railway(AbtractTestRunnerRailway):
 
   @staticmethod
   def load_scenario_data(scenario_id: str) -> Tuple[str, int]:
-    return {
+    return tuple({
       'f84dcf0c-4bde-460b-9139-ea76e3694267': ['Test_00/Level_1.pkl', 22],
       '30286226-29a3-4aa6-8243-562b88967d76': ['Test_00/Level_4.pkl', 38],
       'ab2b11c8-66f4-47c3-9cd3-f765eb772dc7': ['Test_00/Level_7.pkl', 13],
@@ -182,7 +182,7 @@ class TestRunner_KPI_NF_045_Railway(AbtractTestRunnerRailway):
       'c7864f2d-ae67-42a9-bddb-59b6933b0c1c': ['Test_14/Level_2.pkl', 264],
       '87e0d07c-cd5f-4506-b112-619d298ce924': ['Test_14/Level_5.pkl', 293],
       '97bbc19c-de0c-4deb-838d-5675d9525eb8': ['Test_14/Level_8.pkl', 258]
-    }[scenario_id]
+    }[scenario_id])
 
 
 def mean_punctuality_aggregator(scores):
