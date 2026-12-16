@@ -60,10 +60,11 @@ def test_full_run_is_retried_while_not_longer_than_start_up(runner):
   assert runner.run_scenario(SCENARIO_ID, SUBMISSION_ID)["primary"] == pytest.approx(0.1)
 
 
-def test_below_measurement_resolution_reports_zero_instead_of_failing(runner):
-  """Issue #75: every full run within start-up noise must not fail the submission."""
+def test_below_measurement_resolution_reports_start_up_spread_instead_of_failing(runner):
+  """Issue #75: every full run within start-up noise must not fail the submission, nor score as the fastest possible (0)."""
   _stub_runs(runner, [1.783, 1.9, 1.8, 1.656, 1.7, 1.75])
   result = runner.run_scenario(SCENARIO_ID, SUBMISSION_ID)
-  assert result["primary"] == 0.0
+  # start-up spread 1.9 - 1.783 -> (1.9 - 1.783) / (11 - 1)
+  assert result["primary"] == pytest.approx(0.0117)
   assert result["punctuality"] == pytest.approx(0.75)
   assert result["success_rate"] == 1.0

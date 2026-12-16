@@ -112,10 +112,14 @@ class TestRunner_KPI_AF_051_Railway(AbtractTestRunnerRailway):
         break
     else:
       # Still no longer than start-up: the step loop takes less than the container start varies by (small scenarios, busy host),
-      # i.e. it is below what this measurement resolves. Report 0 rather than failing the submission: a missing scenario score
-      # would make FAB's MEAN over the scenarios, i.e. the whole test score, empty. Punctuality and success rate are unaffected.
-      logger.warning(f"full run ({total_time_seconds:.3f} s) not longer than start-up ({startup_seconds:.3f} s) after {STARTUP_REPEATS} runs: "
-                     f"time per step is below measurement resolution, reporting 0")
+      # i.e. it is below what this measurement resolves. Report that variation (the spread of the start-up runs) as an upper
+      # bound of the step loop. Not failing the submission: a missing scenario score would make FAB's MEAN over the scenarios,
+      # i.e. the whole test score, empty. Not 0 either: that is the best possible score, for a run that was not timed.
+      # Punctuality and success rate are unaffected.
+      startup_spread_seconds = max(startup_times) - min(startup_times)
+      logger.warning(f"full run ({total_time_seconds:.3f} s) not longer than start-up ({startup_seconds:.3f} s) after {STARTUP_REPEATS} full runs: "
+                     f"time per step is below measurement resolution, reporting the start-up spread ({startup_spread_seconds:.3f} s) as upper bound")
+      total_time_seconds = startup_seconds + startup_spread_seconds
 
     trajectory = Trajectory.load_existing(data_dir=Path(f"{DATA_VOLUME_MOUNTPATH}/{run_subdir}"), ep_id=scenario_id)
     num_agents = trajectory.trains_rewards_dones_infos["agent_id"].max() + 1
@@ -123,7 +127,7 @@ class TestRunner_KPI_AF_051_Railway(AbtractTestRunnerRailway):
     logger.info(f"num_timesteps: {num_timesteps}, num_agents: {num_agents}")
 
     # Steady-state time per step: start-up and the first step are removed, the remaining steps share the rest.
-    time_per_step = max(total_time_seconds - startup_seconds, 0.0) / max(num_timesteps - 1, 1)
+    time_per_step = (total_time_seconds - startup_seconds) / max(num_timesteps - 1, 1)
     logger.info(f"time_per_step: {time_per_step}")
 
     # punctuality and success rate (same pattern as KPI-PF-026)
