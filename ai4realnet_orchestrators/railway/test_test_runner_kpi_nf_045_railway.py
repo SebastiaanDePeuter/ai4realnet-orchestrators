@@ -25,7 +25,8 @@ def _trajectory(rewards, success_rate, malfunction_agent=None):
   rows = []
   for agent_id in range(2):
     malfunction = 30 if agent_id == malfunction_agent else 0
-    rows.append({"agent_id": agent_id, "info": {"malfunction": malfunction, "state": TrainState.MALFUNCTION.value}, "done": False, "reward": (0, 0)})
+    state = TrainState.MALFUNCTION if malfunction > 0 else TrainState.MOVING
+    rows.append({"agent_id": agent_id, "info": {"malfunction": malfunction, "state": state.value}, "done": False, "reward": (0, 0)})
   for agent_id, reward in enumerate(rewards):
     rows.append({"agent_id": agent_id, "info": {"malfunction": 0, "state": TrainState.DONE.value}, "done": True, "reward": reward})
   return SimpleNamespace(trains_rewards_dones_infos=pd.DataFrame(rows), trains_arrived=pd.DataFrame([{"success_rate": success_rate}]))
