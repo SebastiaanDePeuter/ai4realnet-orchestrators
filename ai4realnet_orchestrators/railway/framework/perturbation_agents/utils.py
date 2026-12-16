@@ -118,7 +118,10 @@ def corrupt_node(node, corruption_type, severity=1.0):
         scaled = {}
         for field, plausible in fields.items():
             clean = getattr(node, field, 0.0)
-            clean = 0.0 if (clean is None or not np.isfinite(clean)) else float(clean)
+            # float() first: Flatland 4.x reports speed_min_fractional as a
+            # fractions.Fraction, which np.isfinite() rejects.
+            clean = 0.0 if clean is None else float(clean)
+            clean = clean if np.isfinite(clean) else 0.0
             scaled[field] = clean + severity * (plausible - clean)
         fields = scaled
     return node._replace(**fields)
