@@ -33,6 +33,7 @@ import tempfile
 import zipfile
 import requests
 from typing import Dict, List, Optional
+from urllib.parse import unquote, urlsplit
 
 import numpy as np
 
@@ -82,9 +83,21 @@ def parse_trusted_url_regex(value: Optional[str]) -> Optional["re.Pattern[str]"]
         raise ValueError(f"{TRUSTED_URL_REGEX_ENV} is not a valid regular expression: {e}") from e
 
 
+def has_dot_segments(url: str) -> bool:
+    """
+    Whether the path has a "." or ".." segment, also percent-encoded. requests removes them before sending and the
+    file system resolves them, so the file fetched would not be the one the pattern matched.
+    """
+    path = urlsplit(url).path if "://" in url else url
+    return any(segment in (".", "..") for segment in unquote(path).split("/"))
+
+
 def is_trusted_submission_data_url(url: str, pattern: Optional["re.Pattern[str]"]) -> bool:
-    """The whole URL must match, so a trusted location in a query string or after another host doesn't pass."""
-    return pattern is not None and pattern.fullmatch(url) is not None
+    """
+    The whole URL must match, so a trusted location in a query string or after another host doesn't pass; a URL
+    with dot segments never does.
+    """
+    return pattern is not None and not has_dot_segments(url) and pattern.fullmatch(url) is not None
 
 
 # read at import, so an invalid pattern stops the worker at startup

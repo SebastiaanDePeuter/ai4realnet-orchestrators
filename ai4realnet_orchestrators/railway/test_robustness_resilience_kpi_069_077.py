@@ -32,6 +32,7 @@ from ai4realnet_orchestrators.railway.test_runner_robustness_resilience_kpi_069_
     TRUSTED_URL_REGEX_ENV,
     UNTRUSTED_URL_MESSAGE,
     MultiAttackerRobustnessTestRunner,
+    has_dot_segments,
     is_trusted_submission_data_url,
     parse_trusted_url_regex,
 )
@@ -138,6 +139,50 @@ def test_trusted_url_regex_allows_the_url_and_the_path(url):
 ])
 def test_trusted_url_regex_rejects_everything_else(url):
     assert not is_trusted_submission_data_url(url, parse_trusted_url_regex(TRUSTED_REGEX))
+
+
+# a wildcard pattern, as a deployment would set it
+WILDCARD_REGEX = r"https://minio\.example\.org/trusted-agents/.+\.pkl|/opt/trusted-agents/.+\.pkl"
+
+
+@pytest.mark.parametrize("url", [
+    "https://minio.example.org/trusted-agents/../uploads/evil.pkl",
+    "https://minio.example.org/trusted-agents/%2e%2e/uploads/evil.pkl",
+    "https://minio.example.org/trusted-agents/%2E%2E/uploads/evil.pkl",
+    "https://minio.example.org/trusted-agents/./x/../../uploads/evil.pkl",
+    "/opt/trusted-agents/../../tmp/evil.pkl",
+    "/opt/trusted-agents/./evil.pkl",
+])
+def test_trusted_url_regex_rejects_dot_segments(url):
+    # requests and the file system resolve these, so the file fetched would lie outside the trusted location
+    assert has_dot_segments(url)
+    assert not is_trusted_submission_data_url(url, parse_trusted_url_regex(WILDCARD_REGEX))
+
+
+@pytest.mark.parametrize("url", [
+    "https://minio.example.org/trusted-agents/forward.pkl",
+    "https://minio.example.org/trusted-agents/v1.2/forward..pkl",
+    "/opt/trusted-agents/sub/forward.pkl",
+])
+def test_trusted_url_regex_allows_dots_inside_names(url):
+    assert not has_dot_segments(url)
+    assert is_trusted_submission_data_url(url, parse_trusted_url_regex(WILDCARD_REGEX))
+
+
+def test_init_rejects_a_dot_segment_path_without_unpickling(tmp_path, monkeypatch):
+    trusted = tmp_path / "trusted-agents"
+    trusted.mkdir()
+    marker = tmp_path / "unpickled"
+    with open(tmp_path / "evil.pkl", "wb") as f:
+        pickle.dump(MarkerPayload(marker), f)
+    pattern = parse_trusted_url_regex(re.escape(str(trusted)) + r"/.+\.pkl")
+    monkeypatch.setattr(runner_module, "TRUSTED_SUBMISSION_DATA_URL_REGEX", pattern)
+    url = f"{trusted}/../evil.pkl"
+    assert os.path.exists(url) and pattern.fullmatch(url)
+    with pytest.raises(TaskExecutionError) as e:
+        _runner().init(submission_data_url=url, submission_id=SUBMISSION_ID)
+    assert e.value.message == UNTRUSTED_URL_MESSAGE
+    assert not marker.exists()
 
 
 @pytest.fixture
