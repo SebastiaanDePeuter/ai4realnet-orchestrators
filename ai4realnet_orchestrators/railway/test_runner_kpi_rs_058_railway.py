@@ -6,7 +6,7 @@ import os
 import numpy as np
 from flatland.trajectories.trajectories import Trajectory
 
-from ai4realnet_orchestrators.railway.abstract_test_runner_railway import AbtractTestRunnerRailway, DATA_VOLUME, SCENARIOS_VOLUME, DATA_VOLUME_MOUNTPATH, SCENARIOS_VOLUME_MOUNTPATH, RAILWAY_ORCHESTRATOR_RUN_LOCAL
+from ai4realnet_orchestrators.railway.abstract_test_runner_railway import AbtractTestRunnerRailway, SNAPSHOT_INTERVAL, DATA_VOLUME, SCENARIOS_VOLUME, DATA_VOLUME_MOUNTPATH, SCENARIOS_VOLUME_MOUNTPATH, RAILWAY_ORCHESTRATOR_RUN_LOCAL
 logger = logging.getLogger(__name__)
    
 # KPI-RS-058: Robustness to operator input (Railway)
@@ -49,7 +49,7 @@ class TestRunner_KPI_RS_058_Railway(AbtractTestRunnerRailway):
             "--rewards-pkg", "flatland.envs.rewards", "--rewards-cls", "PunctualityRewards",
             "--ep-id", scenario_id,
             "--env-path", f"{SCENARIOS_VOLUME_MOUNTPATH}/{env_path}",
-            "--snapshot-interval", "10",
+            "--snapshot-interval", SNAPSHOT_INTERVAL,
         ]
 
         runner_data_dir_intervention = f"{data_dir}/intervened"

@@ -2,7 +2,7 @@ import logging
 import os
 import shutil
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from ai4realnet_orchestrators.fab_exec_utils import exec_with_logging
 from ai4realnet_orchestrators.s3_utils import s3_utils, S3_BUCKET, AI4REALNET_S3_UPLOAD_ROOT
@@ -16,6 +16,26 @@ SUDO = os.environ.get("SUDO", "true").lower() == "true"
 DATA_VOLUME_MOUNTPATH = os.environ.get("DATA_VOLUME_MOUNTPATH", "/app/data")
 SCENARIOS_VOLUME_MOUNTPATH = os.environ.get("SCENARIOS_VOLUME_MOUNTPATH", "/app/scenarios")
 RAILWAY_ORCHESTRATOR_RUN_LOCAL = os.environ.get("RAILWAY_ORCHESTRATOR_RUN_LOCAL", "false").lower() in ("1", "true")
+
+
+def parse_snapshot_interval(value: Optional[str]) -> str:
+  """
+  `--snapshot-interval` for the policy runner: a non-negative integer, `0` switches the snapshots off.
+  Unset or empty gives the default `10`. Raises `ValueError` for anything else, so a typo fails at startup.
+  """
+  if not value:
+    return "10"
+  try:
+    interval = int(value)
+  except ValueError:
+    interval = -1
+  if interval < 0:
+    raise ValueError(f"SNAPSHOT_INTERVAL must be a non-negative integer (0 = no snapshots), got {value!r}.")
+  return str(interval)
+
+
+# Trajectory snapshot interval of the PF-026, DF-016, NF-045 and RS-058 runs; not AF-051's, which measures runtime.
+SNAPSHOT_INTERVAL = parse_snapshot_interval(os.environ.get("SNAPSHOT_INTERVAL"))
 
 logger = logging.getLogger(__name__)
 
