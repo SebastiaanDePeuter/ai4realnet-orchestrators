@@ -78,6 +78,10 @@ def test_scaled_corruption_of_a_real_tree_obs(departed_obs, corruption_type, sev
         out = corrupt_obs_dict(departed_obs, handle, corruption_type, severity)[handle]
         clean = float(getattr(node, field))
         assert getattr(out, field) == pytest.approx(clean + severity * (plausible - clean))
+        # In this fixture dist_potential_conflict is already 0, the value "conflict" writes,
+        # so that case is checked on a made-up node in the tests below.
+        if clean != plausible:
+            assert getattr(out, field) != pytest.approx(clean)
 
 
 def test_fraction_speed_is_scaled_from_its_value():
