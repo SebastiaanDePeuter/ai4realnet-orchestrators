@@ -248,12 +248,17 @@ def test_init_rejects_an_untrusted_url_without_downloading(trusted_file, url):
 
 def test_init_rejects_everything_when_unset(monkeypatch, tmp_path):
     monkeypatch.setattr(runner_module, "TRUSTED_SUBMISSION_DATA_URL_REGEX", None)
-    path = tmp_path / "forward.pkl"
+    when(requests).get(...).thenRaise(AssertionError("must not download"))
+    marker = tmp_path / "unpickled"
+    path = tmp_path / "local.pkl"
     with open(path, "wb") as f:
-        pickle.dump(ForwardPolicy(), f)
+        pickle.dump(MarkerPayload(marker), f)
     for url in (TRUSTED_URL, TRUSTED_PATH, str(path)):
-        with pytest.raises(TaskExecutionError):
+        with pytest.raises(TaskExecutionError) as e:
             _runner().init(submission_data_url=url, submission_id=SUBMISSION_ID)
+        assert e.value.message == UNTRUSTED_URL_MESSAGE
+    verify(requests, times=0).get(...)
+    assert not marker.exists()
 
 
 @pytest.mark.skipif(SubmissionsSubmissionIdsStatusesPostRequest is None, reason="fab-clientlib without the statuses API")
