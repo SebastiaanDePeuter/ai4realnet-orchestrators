@@ -3,7 +3,7 @@ Smoke test of the robustness/resilience runner (KPI-DF-069 to KPI-RF-078) with a
 submission: one episode per attacker, every attacker, all KPI values defined.
 
 The policy drives every train forward, so trains depart and the TreeObs carries the
-values a real agent sees (e.g. speed_min_fractional as a Fraction, issue #77). A
+values a real agent sees (e.g. speed_min_fractional as a Fraction). A
 policy that never moves a train would not have caught that.
 """
 

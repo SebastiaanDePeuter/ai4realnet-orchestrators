@@ -4,7 +4,7 @@ corrupt_node() on Flatland's own TreeObs nodes.
 In flatland-rl 4.x a TreeObs Node's speed_min_fractional is a fractions.Fraction once
 the train has departed (an int 0 before). np.isfinite() rejects a Fraction, so a
 "speed" corruption with severity != 1.0 raised a TypeError and failed every .pkl
-submission's evaluation (issue #77). These tests use real TreeObs nodes, in the
+submission's evaluation. These tests use real TreeObs nodes, in the
 environment the runner builds, so a field type changing upstream shows up here.
 """
 
