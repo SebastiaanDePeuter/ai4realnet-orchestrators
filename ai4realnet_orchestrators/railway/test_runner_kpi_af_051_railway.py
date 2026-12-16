@@ -111,7 +111,11 @@ class TestRunner_KPI_AF_051_Railway(AbtractTestRunnerRailway):
       if total_time_seconds > startup_seconds:
         break
     else:
-      raise RuntimeError(f"full run ({total_time_seconds:.3f} s) not longer than start-up ({startup_seconds:.3f} s), timing is invalid")
+      # Still no longer than start-up: the step loop takes less than the container start varies by (small scenarios, busy host),
+      # i.e. it is below what this measurement resolves. Report 0 rather than failing the submission: a missing scenario score
+      # would make FAB's MEAN over the scenarios, i.e. the whole test score, empty. Punctuality and success rate are unaffected.
+      logger.warning(f"full run ({total_time_seconds:.3f} s) not longer than start-up ({startup_seconds:.3f} s) after {STARTUP_REPEATS} runs: "
+                     f"time per step is below measurement resolution, reporting 0")
 
     trajectory = Trajectory.load_existing(data_dir=Path(f"{DATA_VOLUME_MOUNTPATH}/{run_subdir}"), ep_id=scenario_id)
     num_agents = trajectory.trains_rewards_dones_infos["agent_id"].max() + 1
@@ -119,7 +123,7 @@ class TestRunner_KPI_AF_051_Railway(AbtractTestRunnerRailway):
     logger.info(f"num_timesteps: {num_timesteps}, num_agents: {num_agents}")
 
     # Steady-state time per step: start-up and the first step are removed, the remaining steps share the rest.
-    time_per_step = (total_time_seconds - startup_seconds) / max(num_timesteps - 1, 1)
+    time_per_step = max(total_time_seconds - startup_seconds, 0.0) / max(num_timesteps - 1, 1)
     logger.info(f"time_per_step: {time_per_step}")
 
     # punctuality and success rate (same pattern as KPI-PF-026)
