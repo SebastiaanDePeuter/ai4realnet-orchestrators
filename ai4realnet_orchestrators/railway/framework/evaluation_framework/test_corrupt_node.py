@@ -99,7 +99,7 @@ def test_missing_or_non_finite_clean_value_counts_as_zero(clean):
     assert out.num_agents_malfunctioning == pytest.approx(200.0)
 
 
-def test_every_corruption_type_handles_a_fraction_speed():
+def test_other_corruptions_leave_a_fraction_speed_unchanged():
     node = _node(speed_min_fractional=Fraction(1, 3))
-    for corruption_type in CORRUPTION_TYPES:
-        corrupt_node(node, corruption_type, severity=3.0)
+    for corruption_type in set(CORRUPTION_TYPES) - {"speed", "blank"}:
+        assert corrupt_node(node, corruption_type, severity=3.0).speed_min_fractional == Fraction(1, 3)
