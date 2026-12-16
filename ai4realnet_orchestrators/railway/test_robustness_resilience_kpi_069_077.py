@@ -58,4 +58,4 @@ def test_pkl_submission_is_evaluated(pkl_submission):
     assert math.isfinite(result["primary"])
     metrics = runner._metrics_cache[f"{SCENARIO_ID}_{SUBMISSION_ID}"]
     for info in KPI_MAPPING.values():
-        assert info["metric_key"] in metrics, info["name"]
+        assert metrics.get(info["metric_key"]) is not None, info["name"]
