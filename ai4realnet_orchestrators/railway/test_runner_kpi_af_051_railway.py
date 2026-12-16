@@ -20,7 +20,8 @@ RAILWAY_ORCHESTRATOR_RUN_LOCAL = os.environ.get("RAILWAY_ORCHESTRATOR_RUN_LOCAL"
 
 # Fixed CPU budget for the timed container, so that every submission gets the same compute.
 CPUS = os.environ.get("KPI_AF_051_CPUS", "4")
-# Number of one-step start-up runs per scenario; the minimum is used, as timing noise only ever adds time.
+# Number of one-step start-up runs per scenario (the minimum is used, as timing noise only ever adds time),
+# and the most full runs per scenario while a full run is no longer than start-up.
 STARTUP_REPEATS = int(os.environ.get("KPI_AF_051_STARTUP_REPEATS", "3"))
 
 logger = logging.getLogger(__name__)
@@ -111,7 +112,15 @@ class TestRunner_KPI_AF_051_Railway(AbtractTestRunnerRailway):
       if total_time_seconds > startup_seconds:
         break
     else:
-      raise RuntimeError(f"full run ({total_time_seconds:.3f} s) not longer than start-up ({startup_seconds:.3f} s), timing is invalid")
+      # Still no longer than start-up: the step loop takes less than the container start varies by (small scenarios, busy host),
+      # i.e. it is below what this measurement resolves. Report that variation (the spread of the start-up runs) as an upper
+      # bound of the step loop. Not failing the submission: a missing scenario score would make FAB's MEAN over the scenarios,
+      # i.e. the whole test score, empty. Not 0 either: that is the best possible score, for a run that was not timed.
+      # Punctuality and success rate are unaffected.
+      startup_spread_seconds = max(startup_times) - min(startup_times)
+      logger.warning(f"full run ({total_time_seconds:.3f} s) not longer than start-up ({startup_seconds:.3f} s) after {STARTUP_REPEATS} full runs: "
+                     f"time per step is below measurement resolution, reporting the start-up spread ({startup_spread_seconds:.3f} s) as upper bound")
+      total_time_seconds = startup_seconds + startup_spread_seconds
 
     trajectory = Trajectory.load_existing(data_dir=Path(f"{DATA_VOLUME_MOUNTPATH}/{run_subdir}"), ep_id=scenario_id)
     num_agents = trajectory.trains_rewards_dones_infos["agent_id"].max() + 1
