@@ -28,7 +28,9 @@ class FakeTrajectory:
 
 
 @pytest.fixture
-def runner():
+def runner(monkeypatch):
+  # the duration lists below assume 3 start-up runs and at most 3 full runs, whatever KPI_AF_051_STARTUP_REPEATS says
+  monkeypatch.setattr(af_051, "STARTUP_REPEATS", 3)
   runner = TestRunner_KPI_AF_051_Railway(test_id=TEST_ID, scenario_ids=[SCENARIO_ID])
   when(af_051.Trajectory).load_existing(...).thenReturn(FakeTrajectory())
   when(runner).upload_and_empty_local(submission_id=SUBMISSION_ID, scenario_id=SCENARIO_ID).thenReturn(None)
