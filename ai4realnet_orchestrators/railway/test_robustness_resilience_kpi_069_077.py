@@ -95,7 +95,7 @@ def test_pkl_submission_is_evaluated(pkl_submission):
 
 
 # ----------------------------------------------------------------------------
-# Trusted submission data URLs (ROBUSTNESS_TRUSTED_SUBMISSION_DATA_URL_REGEX, issue #83)
+# Trusted submission data URLs (ROBUSTNESS_TRUSTED_SUBMISSION_DATA_URL_REGEX)
 # ----------------------------------------------------------------------------
 
 TRUSTED_URL = "https://minio.example.org/trusted-agents/forward.pkl"

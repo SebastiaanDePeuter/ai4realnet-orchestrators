@@ -58,7 +58,7 @@ from ai4realnet_orchestrators.orchestrator import TaskExecutionError
 logger = logging.getLogger(__name__)
 
 # ============================================================================
-# Trusted submission data URLs (issue #83)
+# Trusted submission data URLs: these KPIs unpickle the submission in the orchestrator's process
 # ============================================================================
 
 TRUSTED_URL_REGEX_ENV = "ROBUSTNESS_TRUSTED_SUBMISSION_DATA_URL_REGEX"
@@ -73,7 +73,7 @@ def parse_trusted_url_regex(value: Optional[str]) -> Optional["re.Pattern[str]"]
     """
     The pattern of submission data URLs (or local paths) these KPIs may load, from
     ROBUSTNESS_TRUSTED_SUBMISSION_DATA_URL_REGEX. None (unset or blank) allows none: the
-    runner unpickles submissions in the orchestrator's process (issue #83), so it fails closed.
+    runner unpickles submissions in the orchestrator's process, so it fails closed.
     """
     if value is None or value.strip() == "":
         return None
