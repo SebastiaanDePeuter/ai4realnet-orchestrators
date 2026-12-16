@@ -317,6 +317,9 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
                 )
                 self._use_baseline_defender = True
                 self._defender_agent = None
+            elif self._is_docker_url(submission_data_url):
+                # refused as unsupported before the trust check: it loads nothing
+                self._defender_agent = self._load_agent_from_docker(submission_data_url)
             elif not is_trusted_submission_data_url(submission_data_url, TRUSTED_SUBMISSION_DATA_URL_REGEX):
                 # before any download or unpickling; the URL itself stays in the log, not in the message to FAB
                 logger.warning(f"Submission data URL not allowed by {TRUSTED_URL_REGEX_ENV}: {submission_data_url}")
@@ -325,8 +328,6 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
                 self._defender_agent = self._load_agent_from_pickle(submission_data_url)
             elif submission_data_url.endswith('.zip'):
                 self._defender_agent = self._load_agent_from_zip(submission_data_url)
-            elif submission_data_url.startswith(('ghcr.io/', 'docker://')) or 'docker' in submission_data_url.lower():
-                self._defender_agent = self._load_agent_from_docker(submission_data_url)
             else:
                 # Default: try pickle
                 self._defender_agent = self._load_agent_from_pickle(submission_data_url)
@@ -1032,6 +1033,10 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
             )
             return 0.0
         return float(np.mean(defined))
+
+    @staticmethod
+    def _is_docker_url(url: str) -> bool:
+        return url.startswith(('ghcr.io/', 'docker://')) or 'docker' in url.lower()
 
     def _load_agent_from_docker(self, url: str):
         """

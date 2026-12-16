@@ -185,6 +185,13 @@ def test_init_rejects_a_dot_segment_path_without_unpickling(tmp_path, monkeypatc
     assert not marker.exists()
 
 
+@pytest.mark.parametrize("url", ["ghcr.io/someone/agent:latest", "docker://someone/agent"])
+def test_init_refuses_docker_urls_as_unsupported(trusted_file, url):
+    # not the "not allowed" message: Docker submissions are never loaded, trusted or not
+    with pytest.raises(NotImplementedError, match="Docker agent loading is not supported"):
+        _runner().init(submission_data_url=url, submission_id=SUBMISSION_ID)
+
+
 @pytest.fixture
 def trusted_file(tmp_path, monkeypatch):
     """A real absolute UNIX path, and a pattern that allows only it and TRUSTED_URL."""
