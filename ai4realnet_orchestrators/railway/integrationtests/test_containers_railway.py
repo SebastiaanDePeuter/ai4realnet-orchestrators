@@ -218,15 +218,19 @@ def _generic_run(benchmark_id, submission_data_url, task_queue_name, test_id, ve
     logger.info(token)
     fab = DefaultApi(ApiClient(configuration=Configuration(host="http://localhost:8000", access_token=token["access_token"])))
 
+    # fab-clientlib <= 0.21.0 sends no token on the results and statuses GETs, and the backend returns an unpublished
+    # submission's results and full status history only to its submitter and admins: pass the token explicitly.
+    auth_headers = {"Authorization": f"Bearer {token['access_token']}"}
     test_results = fab.results_submissions_submission_id_tests_test_ids_get(
       submission_id=submission_id,
-      test_ids=[test_id])
+      test_ids=[test_id],
+      _headers=auth_headers)
     logger.info("results downloaed")
     _pretty_print(test_results)
     verify(test_results)
 
     # newest first
-    statuses = fab.submissions_submission_ids_statuses_get(submission_ids=[submission_id])
+    statuses = fab.submissions_submission_ids_statuses_get(submission_ids=[submission_id], _headers=auth_headers)
     logger.info(f"statuses {statuses}")
     assert [s.status for s in reversed(statuses.body)] == ["SUBMITTED", "STARTED", "SUCCESS"]
     return submission_id
