@@ -52,7 +52,16 @@ def get_multi_user_menu_choice_likelihood(explanations, thetas, beta, choice):
     return norm_logprobs[choice,:]
 
 class ExplainingActionAlternativesAgent(BaseAgent):
+    class RL_GE_attacker_compat:
+        def __init__(self, value_fn):
+            self.value_fn = value_fn
+            self.signatures = {"serving_default": lambda observations : {"action_out": self(observations)[0]}}
+
+        def __call__(self, observations, *wargs):
+            return self.value_fn(observations), None
+
     def __init__(self,
+                 env,
                  g2op_action_space,
                  gym_act_space,
                  gym_obs_space,
@@ -63,6 +72,7 @@ class ExplainingActionAlternativesAgent(BaseAgent):
                                    }
                  ):
         super().__init__(g2op_action_space)
+        self.env = env
         self._gym_act_space = gym_act_space
         self._gym_obs_space = gym_obs_space
 
@@ -85,7 +95,11 @@ class ExplainingActionAlternativesAgent(BaseAgent):
             for i in range(n)
         ])
 
-    def act(self, g2op_obs: BaseObservation, current_return: float, done: bool = False, simulated_act: bool = False) -> BaseAction:
+        # This is for compatibility with the GradientEstimationPerturbationAgent and RLPerturbationAgent (KPI 069-078). 
+        # We create a sham "model" within the agent which returns Q-value estimates for the actions.
+        self.model = ExplainingActionAlternativesAgent.RL_GE_attacker_compat(self._estimate_act_values)
+
+    def act_with_id(self, g2op_obs: BaseObservation, current_return: float = 0, done: bool = False, simulated_act: bool = False, **kwargs):
         # convert grid2op observation into "gym" observation
         gym_obs = self._gym_obs_space.to_gym(g2op_obs)
 
@@ -94,17 +108,27 @@ class ExplainingActionAlternativesAgent(BaseAgent):
             expl = self.opred.get_explanation(torch.from_numpy(gym_obs)[None,...], torch.from_numpy(self.log_belief)[None,...])[0,...].detach().numpy()
 
         # simulate user choice
-        logprobs = normalize_log_belief(np.dot(expl, self.theta) * self.beta)
-        user_choice = np.random.multinomial(1, np.exp(logprobs.flatten()) / np.exp(logprobs).sum() )
-        chosen_action = user_choice.argmax()
+        chosen_action = np.dot(expl, self.theta).argmax()
 
         # update belief over user outcome preferences
-        self.log_belief += get_multi_user_menu_choice_likelihood(expl, self.DM_types, self.beta, chosen_action)
-        self.log_belief = normalize_log_belief(self.log_belief)
+        if not simulated_act: # no internal belief update if only simulating action
+            self.log_belief += get_multi_user_menu_choice_likelihood(expl, self.DM_types, self.beta, chosen_action)
+            self.log_belief = normalize_log_belief(self.log_belief)
 
         # convert "gym" action back into grid2op action
         grid2op_act = self._gym_act_space.from_gym(chosen_action)
-        return grid2op_act
+        return grid2op_act, chosen_action
+
+    def act(self, g2op_obs: BaseObservation, current_return: float = 0, done: bool = False, simulated_act: bool = False, **kwargs) -> BaseAction:
+        act, idx = self.act_with_id(g2op_obs=g2op_obs, current_return=current_return, done=done, simulated_act=simulated_act)
+        return act
+
+    def _estimate_act_values(self, serialized_observations):
+        gym_obs = torch.tensor([self._gym_obs_space.to_gym(self.env.observation_space.from_vect(row)) for row in serialized_observations])
+
+        mean_type = (torch.repeat_interleave(torch.from_numpy(self.log_belief).exp()[:,None], self.DM_types.shape[1], dim=1) * self.DM_types).sum(dim=0).float()
+        expl = self.opred.get_explanation(gym_obs, torch.repeat_interleave(torch.from_numpy(self.log_belief)[None,:], gym_obs.shape[0], dim=0)).detach()
+        return (expl @ mean_type * self.beta).numpy()
 
     def load_state(self, loadstate_path):
         self.DM_types = np.load(loadstate_path[:-4] + "_DM_types.npy")

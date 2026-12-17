@@ -250,7 +250,7 @@ class PowerGridTestRunner(TestRunner):
             gym_observation_space = BoxGymObsSpace(env.observation_space, attr_to_keep=obs_attr_to_keep)
             gym_action_space = DiscreteActSpace(env.action_space, attr_to_keep=act_attr_to_keep)
 
-            agent = ExplainingActionAlternativesAgent(env.action_space, gym_action_space, gym_observation_space)
+            agent = ExplainingActionAlternativesAgent(env, env.action_space, gym_action_space, gym_observation_space)
             agent.load_state(agent_path)
             agent.reset(None)
 
