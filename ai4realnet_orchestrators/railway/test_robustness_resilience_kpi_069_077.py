@@ -83,6 +83,7 @@ def _runner() -> MultiAttackerRobustnessTestRunner:
 def test_pkl_submission_is_evaluated(pkl_submission):
     runner = _runner()
     runner.NUM_EPISODES = 1
+    runner.EVALUATE_IN_PROCESS = True
     runner._initialize_framework()
     runner.init(submission_data_url=pkl_submission, submission_id=SUBMISSION_ID)
 

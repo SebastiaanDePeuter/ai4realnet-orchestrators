@@ -24,12 +24,17 @@ Mirrors ai4realnet_orchestrators/power_grid/test_runner_robustness_resilience_kp
 Author: INESC TEC
 """
 
+import json
 import logging
+import math
 import os
+import subprocess
 import sys
 import pickle
 import re
 import tempfile
+import threading
+import uuid
 import zipfile
 import requests
 from typing import Dict, List, Optional
@@ -102,6 +107,38 @@ def is_trusted_submission_data_url(url: str, pattern: Optional["re.Pattern[str]"
 
 # read at import, so an invalid pattern stops the worker at startup
 TRUSTED_SUBMISSION_DATA_URL_REGEX = parse_trusted_url_regex(os.environ.get(TRUSTED_URL_REGEX_ENV))
+
+
+# ============================================================================
+# Evaluator container
+# ============================================================================
+# A .pkl or .zip submission runs code as soon as it is loaded: pickle.load, torch.load
+# of a checkpoint, and maze's Factory.instantiate of the submission's
+# training_config.yaml (any `_target_`). It is therefore never loaded in the
+# orchestrator process, which holds the S3 and FAB credentials, the broker connection
+# and the Docker socket. The orchestrator only downloads its bytes and runs the whole
+# evaluation in a container started from ROBUSTNESS_EVALUATOR_IMAGE (see
+# robustness_eval.py): no network, read-only filesystem except a tmpfs /tmp, no
+# capabilities, an unprivileged user, no environment from the orchestrator, and
+# resource limits. The submission goes in on stdin, the metrics come back as JSON on
+# stdout. The code in that container computes the metrics next to the submission, so
+# the values are only as trustworthy as the submission; what the container prevents is
+# access to anything else.
+
+# Image with this repository and the railway requirements, e.g. the orchestrator's own.
+ROBUSTNESS_EVALUATOR_IMAGE = os.environ.get("ROBUSTNESS_EVALUATOR_IMAGE")
+# Directory in that image from which `python -m ai4realnet_orchestrators...` resolves.
+ROBUSTNESS_EVALUATOR_WORKDIR = os.environ.get("ROBUSTNESS_EVALUATOR_WORKDIR", "/app/ai4realnet_orchestrators")
+ROBUSTNESS_EVALUATOR_TIMEOUT = int(os.environ.get("ROBUSTNESS_EVALUATOR_TIMEOUT", str(12 * 3600)))
+ROBUSTNESS_EVALUATOR_MEMORY = os.environ.get("ROBUSTNESS_EVALUATOR_MEMORY", "4g")
+ROBUSTNESS_EVALUATOR_CPUS = os.environ.get("ROBUSTNESS_EVALUATOR_CPUS", "2")
+ROBUSTNESS_EVALUATOR_TMPFS_SIZE = os.environ.get("ROBUSTNESS_EVALUATOR_TMPFS_SIZE", "1g")
+# true/1: load the submission in the orchestrator process instead. Trusted submissions only.
+ROBUSTNESS_EVALUATE_IN_PROCESS = os.environ.get("ROBUSTNESS_EVALUATE_IN_PROCESS", "false").lower() in ("1", "true")
+SUDO = os.environ.get("SUDO", "true").lower() == "true"
+
+# The evaluator's stdout carries only the result; anything larger is not one.
+MAX_RESULT_BYTES = 1 << 20
 
 # ============================================================================
 # KPI ID Mapping
@@ -229,6 +266,11 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
     # Framework location (overridable for local testing, see test_local_*.py)
     FRAMEWORK_PATH = FRAMEWORK_PATH
 
+    # False (the default): a submission is evaluated in the evaluator container, see
+    # ROBUSTNESS_EVALUATOR_IMAGE. True: it is loaded in this process, which runs any code
+    # it carries; for trusted agents only, e.g. the local runner and the unit tests.
+    EVALUATE_IN_PROCESS = ROBUSTNESS_EVALUATE_IN_PROCESS
+
     def __init__(self, test_id: str, scenario_ids: List[str], benchmark_id: str):
         """
         Initialize the TestRunner.
@@ -252,8 +294,12 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
         # Metrics cache (key: f"{scenario_id}_{submission_id}")
         self._metrics_cache = {}
 
-        # Defender agent (loaded in init())
+        # Defender agent (loaded in init(), in-process evaluation only)
         self._defender_agent = None
+
+        # Submission bytes and format ("pkl" or "zip"), for the evaluator container
+        self._submission_bytes = None
+        self._submission_format = None
 
         # Set when no submission is given: the built-in ShortestPathDefender baseline
         # is constructed in _initialize_environment(), because it needs the very env
@@ -305,8 +351,25 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
         # Initialize framework
         self._initialize_framework()
 
+        self._defender_agent = None
+        self._submission_bytes = None
+        self._submission_format = None
+        self._use_baseline_defender = False
+
         # Determine submission format and load agent
         try:
+            if submission_data_url is not None and not self.EVALUATE_IN_PROCESS:
+                # Never unpickled here: the evaluator container loads it (#83).
+                if submission_data_url.startswith(('ghcr.io/', 'docker://')) or 'docker' in submission_data_url.lower():
+                    self._load_agent_from_docker(submission_data_url)
+                self._submission_format = "zip" if submission_data_url.endswith('.zip') else "pkl"
+                self._submission_bytes = self._fetch_submission(submission_data_url)
+                logger.info(
+                    f"Fetched the {self._submission_format} submission ({len(self._submission_bytes)} bytes); "
+                    f"it is loaded only in the evaluator container"
+                )
+                return
+
             if submission_data_url is None:
                 # The baseline may need the very RailEnv it will be stepped on,
                 # so it is built in _initialize_environment() instead.
@@ -365,7 +428,10 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
         else:
             # Run complete evaluation
             logger.info(f"No cache found - running complete evaluation")
-            all_metrics = self._run_complete_evaluation(scenario_id, submission_id)
+            if self._submission_bytes is not None:
+                all_metrics = self._run_in_container(scenario_id)
+            else:
+                all_metrics = self._run_complete_evaluation(scenario_id, submission_id)
 
             # Cache results
             self._metrics_cache[cache_key] = all_metrics
@@ -848,6 +914,144 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
         logger.info(f"Successfully loaded {len(attackers)} attackers")
 
         return attackers
+
+    # ------------------------------------------------------------------
+    # Evaluator container (#83)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _fetch_submission(url: str) -> bytes:
+        """The submission's bytes, from a local path or a URL. Not loaded."""
+        if os.path.exists(url):
+            with open(url, "rb") as f:
+                return f.read()
+        response = requests.get(url, timeout=300)
+        response.raise_for_status()
+        return response.content
+
+    @staticmethod
+    def _docker():
+        return ["sudo", "docker"] if SUDO else ["docker"]
+
+    @classmethod
+    def _evaluator_docker_args(cls, container_name: str, workdir: str = None) -> List[str]:
+        """`docker run` options of the evaluator container, without image and command."""
+        return cls._docker() + [
+            "run", "--rm", "-i",
+            "--name", container_name,
+            "--network", "none",
+            "--read-only",
+            "--tmpfs", f"/tmp:rw,nosuid,nodev,size={ROBUSTNESS_EVALUATOR_TMPFS_SIZE}",
+            "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges",
+            "--user", "65534:65534",
+            "--memory", ROBUSTNESS_EVALUATOR_MEMORY,
+            "--memory-swap", ROBUSTNESS_EVALUATOR_MEMORY,
+            "--cpus", ROBUSTNESS_EVALUATOR_CPUS,
+            "--pids-limit", "512",
+            "--workdir", workdir or ROBUSTNESS_EVALUATOR_WORKDIR,
+            # The only environment the container gets; nothing from the orchestrator's.
+            "-e", "HOME=/tmp",
+            "-e", "MPLCONFIGDIR=/tmp",
+            "-e", "PYTHONUNBUFFERED=1",
+            "-e", "PYTHONDONTWRITEBYTECODE=1",
+        ]
+
+    def _run_in_container(self, scenario_id: str) -> Dict:
+        """Run the whole evaluation in the evaluator container and return its metrics."""
+        if not ROBUSTNESS_EVALUATOR_IMAGE:
+            raise RuntimeError(
+                "ROBUSTNESS_EVALUATOR_IMAGE is not set. A submission for the robustness/resilience "
+                "KPIs runs code when it is loaded, so it is evaluated only in that container. "
+                "Set it to an image with this repository and the railway requirements, or set "
+                "ROBUSTNESS_EVALUATE_IN_PROCESS=true for trusted submissions only."
+            )
+        container_name = f"robustness-eval-{uuid.uuid4().hex[:12]}"
+        args = self._evaluator_docker_args(container_name) + [
+            ROBUSTNESS_EVALUATOR_IMAGE,
+            "python", "-m", "ai4realnet_orchestrators.railway.robustness_eval",
+            "--test-id", self.test_id,
+            "--scenario-id", scenario_id,
+            "--format", self._submission_format,
+            "--episodes", str(self.NUM_EPISODES),
+        ]
+        logger.info(f"Starting the evaluator container {container_name}: {args}")
+        stdout = self._docker_run(args, self._submission_bytes, container_name, ROBUSTNESS_EVALUATOR_TIMEOUT)
+        return self._parse_evaluator_result(stdout)
+
+    def _docker_run(self, args: List[str], stdin_data: bytes, container_name: str, timeout: float) -> bytes:
+        """
+        Run `args` with `stdin_data` on stdin, log its stderr line by line and return its
+        stdout (at most MAX_RESULT_BYTES). The container is killed on a timeout, on too
+        much output and on any other failure.
+        """
+        proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        out = {}
+
+        def _read_stdout():
+            out["data"] = proc.stdout.read(MAX_RESULT_BYTES + 1)
+
+        def _log_stderr():
+            for line in proc.stderr:
+                logger.info("[%s] %s", container_name, line.decode("utf-8", "replace").rstrip())
+
+        def _write_stdin():
+            try:
+                proc.stdin.write(stdin_data)
+                proc.stdin.close()
+            except (BrokenPipeError, ValueError, OSError):
+                # Exited (or was killed) before reading it all; the return code says why.
+                pass
+
+        readers = [threading.Thread(target=_read_stdout, daemon=True), threading.Thread(target=_log_stderr, daemon=True)]
+        for t in readers + [threading.Thread(target=_write_stdin, daemon=True)]:
+            t.start()
+        try:
+            readers[0].join(timeout)
+            if readers[0].is_alive():
+                raise TimeoutError(f"evaluator container {container_name} did not finish within {timeout} s")
+            if len(out["data"]) > MAX_RESULT_BYTES:
+                raise RuntimeError(f"evaluator container {container_name} wrote more than {MAX_RESULT_BYTES} bytes to stdout")
+            returncode = proc.wait(timeout)
+            readers[1].join(10)
+        except BaseException:
+            self._kill_container(container_name)
+            proc.kill()
+            proc.wait()
+            raise
+        if returncode != 0:
+            raise RuntimeError(f"evaluator container {container_name} failed with exit code {returncode}, see its log above")
+        return out["data"]
+
+    def _kill_container(self, container_name: str):
+        """Best effort: the container may already be gone."""
+        try:
+            subprocess.run(self._docker() + ["kill", container_name], capture_output=True, timeout=60)
+        except Exception as exc:
+            logger.warning(f"could not kill the evaluator container {container_name}: {exc}")
+
+    @staticmethod
+    def _parse_evaluator_result(stdout: bytes) -> Dict[str, float]:
+        """
+        The KPI values from the evaluator's output, `{"metrics": {metric_key: value}}`.
+        Plain JSON only, never unpickled; exactly the KPI metric keys are kept, and each
+        must be a finite number.
+        """
+        try:
+            result = json.loads(stdout.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise ValueError(f"evaluator output is not JSON: {exc}") from exc
+        metrics = result.get("metrics") if isinstance(result, dict) else None
+        if not isinstance(metrics, dict):
+            raise ValueError("evaluator output has no 'metrics' object")
+        values = {}
+        for info in KPI_MAPPING.values():
+            key = info["metric_key"]
+            value = metrics.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise ValueError(f"evaluator output has no finite value for {key}: {value!r}")
+            values[key] = float(value)
+        return values
 
     def _load_agent_from_pickle(self, url: str):
         """
