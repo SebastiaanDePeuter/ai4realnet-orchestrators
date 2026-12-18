@@ -5,7 +5,7 @@ import subprocess
 import time
 import uuid
 from io import TextIOWrapper, BytesIO
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import pytest
 from celery import Celery
@@ -188,15 +188,25 @@ def test_runner_kpi_nf_045_railway():
         assert any(k.startswith(f'{base}/{branch}/serialised_state/') for k in actual)
 
 
+def _fab_client() -> Tuple[DefaultApi, Dict[str, str]]:
+  """
+  A FAB client with a fresh token, and the token as headers for the GETs that need it passed explicitly:
+  fab-clientlib <= 0.21.0 sends no token on the results and statuses GETs, and the backend returns an unpublished
+  submission's results and full status history only to its submitter and admins.
+  """
+  token = backend_application_flow(
+    client_id='fab-client-credentials',
+    client_secret='top-secret',
+    token_url='http://localhost:8081/realms/flatland/protocol/openid-connect/token',
+  )
+  logger.info("FAB token fetched")
+  fab = DefaultApi(ApiClient(configuration=Configuration(host="http://localhost:8000", access_token=token["access_token"])))
+  return fab, {"Authorization": f"Bearer {token['access_token']}"}
+
+
 def _generic_run(benchmark_id, submission_data_url, task_queue_name, test_id, verify):
   try:
-    token = backend_application_flow(
-      client_id='fab-client-credentials',
-      client_secret='top-secret',
-      token_url='http://localhost:8081/realms/flatland/protocol/openid-connect/token',
-    )
-    logger.info(token)
-    fab = DefaultApi(ApiClient(configuration=Configuration(host="http://localhost:8000", access_token=token["access_token"])))
+    fab, _ = _fab_client()
     ret = fab.submissions_post(SubmissionsPostRequest(
       name="fancy",
       benchmark_id=benchmark_id,
@@ -210,17 +220,8 @@ def _generic_run(benchmark_id, submission_data_url, task_queue_name, test_id, ve
 
     run_task(task_queue_name, submission_id, submission_data_url, tests=[test_id])
 
-    token = backend_application_flow(
-      client_id='fab-client-credentials',
-      client_secret='top-secret',
-      token_url='http://localhost:8081/realms/flatland/protocol/openid-connect/token',
-    )
-    logger.info(token)
-    fab = DefaultApi(ApiClient(configuration=Configuration(host="http://localhost:8000", access_token=token["access_token"])))
-
-    # fab-clientlib <= 0.21.0 sends no token on the results and statuses GETs, and the backend returns an unpublished
-    # submission's results and full status history only to its submitter and admins: pass the token explicitly.
-    auth_headers = {"Authorization": f"Bearer {token['access_token']}"}
+    # a fresh token: the task may have run longer than the first one is valid
+    fab, auth_headers = _fab_client()
     test_results = fab.results_submissions_submission_id_tests_test_ids_get(
       submission_id=submission_id,
       test_ids=[test_id],
