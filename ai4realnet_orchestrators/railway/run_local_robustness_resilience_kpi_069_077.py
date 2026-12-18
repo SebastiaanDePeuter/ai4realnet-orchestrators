@@ -145,6 +145,8 @@ def main():
     # OVERRIDE framework path and episode count for local testing
     runner.FRAMEWORK_PATH = FRAMEWORK_DIR
     runner.NUM_EPISODES = args.episodes
+    # A local agent is trusted: load it here rather than in the evaluator container.
+    runner.EVALUATE_IN_PROCESS = True
     runner.RESULTS_DIR = args.save_dir
     runner.BASELINE_DEFENDER = args.baseline
     if args.trains is not None:

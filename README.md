@@ -177,6 +177,9 @@ export RABBITMQ_KEYFILE=.../certs/tls.key # get it from Flatland
 export RABBITMQ_CERTFILE=.../certs/tls.crt # get it from Flatland
 export RABBITMQ_CA_CERTS=.../certs/ca.crt # get it from Flatland
 ...
+# robustness/resilience KPIs: the evaluator image of this very commit, published for every commit on main, else built here
+export ROBUSTNESS_EVALUATOR_IMAGE=ghcr.io/flatland-association/ai4realnet-railway-evaluator:$(git rev-parse HEAD)
+sudo docker pull "$ROBUSTNESS_EVALUATOR_IMAGE" || sudo docker build -f ai4realnet_orchestrators/railway/evaluator/Dockerfile -t "$ROBUSTNESS_EVALUATOR_IMAGE" .
 
 
 conda create -n railway-orchestrator python=3.13
@@ -200,8 +203,15 @@ only on the host:
 | `SCENARIOS_VOLUME_MOUNTPATH` | `/app/scenarios` | Where `SCENARIOS_VOLUME` is mounted. |
 | `SUDO` | `true` | Run the `docker` commands with `sudo`. |
 | `RAILWAY_ORCHESTRATOR_RUN_LOCAL` | `false` | `true`/`1`: run the policy in-process instead of in the submission's container (for local testing). |
+| `ROBUSTNESS_EVALUATOR_IMAGE` | - | Image in which the robustness/resilience KPIs (KPI-DF-069 to KPI-RF-078) evaluate a submission, isolated from the orchestrator: no network, no credentials, read-only. Built from `ai4realnet_orchestrators/railway/evaluator/Dockerfile` and published for every commit on `main` as `ghcr.io/flatland-association/ai4realnet-railway-evaluator:<commit SHA>`: use the SHA of the orchestrator's checkout (`git rev-parse HEAD`), so both run the same code; for a commit without a published image, build it under that name (see "Run orchestrator"). Unset, these KPIs fail. |
+| `ROBUSTNESS_EVALUATOR_WORKDIR` | `/app/ai4realnet_orchestrators` | Directory in that image from which `python -m ai4realnet_orchestrators.railway.robustness_eval` runs. |
+| `ROBUSTNESS_EVALUATOR_TIMEOUT` | `43200` | Seconds before the evaluator container is killed. |
+| `ROBUSTNESS_EVALUATOR_MEMORY`, `ROBUSTNESS_EVALUATOR_CPUS` | `4g`, `2` | Memory (no swap on top) and CPUs of the evaluator container. |
+| `ROBUSTNESS_EVALUATOR_TMPFS_SIZE` | `1g` | Size of its writable `/tmp`, the only writable path. |
+| `ROBUSTNESS_MAX_SUBMISSION_BYTES` | `536870912` (512 MiB) | Largest submission the orchestrator downloads for the evaluator container; a larger one fails the task. Keep it well below `ROBUSTNESS_EVALUATOR_TMPFS_SIZE`, where the container stores it. |
+| `ROBUSTNESS_EVALUATE_IN_PROCESS` | `false` | `true`/`1`: load the submission in the orchestrator process instead, which runs any code it carries. For trusted submissions only. |
 | `SNAPSHOT_INTERVAL` | `10` | Write a snapshot of the env (`outputs/serialised_state/*.pkl`) every N steps of a trajectory, uploaded with it; `0` writes none. Applies to KPI-PF-026, KPI-DF-016, KPI-NF-045 and KPI-RS-058; KPI-AF-051 never writes snapshots, as they would distort its timing. A negative or non-integer value fails at startup. |
-| `ROBUSTNESS_TRUSTED_SUBMISSION_DATA_URL_REGEX` | - (none allowed) | Python regular expression of the submission data URLs (or absolute paths in the orchestrator's container) that the robustness/resilience KPIs KPI-DF-069 to KPI-RF-078 may load: the whole URL must match. They unpickle the submission in the orchestrator's process ([#83](https://github.com/flatland-association/ai4realnet-orchestrators/issues/83)), so only list locations where only trusted people put reviewed files, e.g. `https://minio\.example\.org/trusted-agents/[^/]+\.(pkl\|zip)`. Other submissions fail with "The submission data URL is not allowed … Please contact the administrator." Unset or empty allows none; an invalid pattern fails at startup. |
+| `ROBUSTNESS_TRUSTED_SUBMISSION_DATA_URL_REGEX` | - (none allowed) | Python regular expression of the submission data URLs (or absolute paths in the orchestrator's container) that the robustness/resilience KPIs KPI-DF-069 to KPI-RF-078 may load: the whole URL must match. Applies only with `ROBUSTNESS_EVALUATE_IN_PROCESS=true`, which unpickles the submission in the orchestrator's process ([#83](https://github.com/flatland-association/ai4realnet-orchestrators/issues/83)): only list locations where only trusted people put reviewed files, e.g. `https://minio\.example\.org/trusted-agents/[^/]+\.(pkl\|zip)`. Other submissions fail with "The submission data URL is not allowed … Please contact the administrator." Unset or empty allows none; an invalid pattern fails at startup. |
 | `DLA_DATA_URL` | `ghcr.io/flatland-association/flatland-baselines-deadlock-avoidance-heuristic:v4.3.0-py3.12` | Image of the deadlock avoidance baseline that KPI-DF-016 compares the submission with. |
 | `KPI_AF_051_CPUS` | `4` | CPUs of the timed container of KPI-AF-051, the same for every submission. |
 | `KPI_AF_051_STARTUP_REPEATS` | `3` | One-step start-up runs per scenario of KPI-AF-051; the minimum is used. |
