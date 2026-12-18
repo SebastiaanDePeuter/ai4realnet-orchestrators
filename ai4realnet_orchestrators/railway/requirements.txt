@@ -19,5 +19,5 @@ matplotlib
 torch==2.6.0+cpu
 # Provided by the worker so a submitted defender that uses Stable-Baselines3 (for example
 # a MaskablePPO policy from sb3-contrib) runs without bundling these packages in its zip.
-stable-baselines3>=2.8.0
-sb3-contrib>=2.8.0
+stable-baselines3==2.8.0
+sb3-contrib==2.8.0
