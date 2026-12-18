@@ -801,7 +801,7 @@ result = run_scenario(
 # Returns: {"primary": 0.08}  # 8% vulnerability
 ```
 
-The orchestrator needs `ROBUSTNESS_EVALUATOR_IMAGE`: an image with this repository and the railway requirements in which `python -m ai4realnet_orchestrators.railway.robustness_eval` runs from `ROBUSTNESS_EVALUATOR_WORKDIR`, e.g. the orchestrator's own image. See the main README for the other settings.
+The orchestrator needs `ROBUSTNESS_EVALUATOR_IMAGE`: the image of `evaluator/Dockerfile`, published for every commit on `main` as `ghcr.io/flatland-association/ai4realnet-railway-evaluator:<commit SHA>`, of the same commit as the orchestrator. See the main README for how to set it and for the other settings.
 
 ---
 

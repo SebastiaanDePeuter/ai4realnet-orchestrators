@@ -177,6 +177,9 @@ export RABBITMQ_KEYFILE=.../certs/tls.key # get it from Flatland
 export RABBITMQ_CERTFILE=.../certs/tls.crt # get it from Flatland
 export RABBITMQ_CA_CERTS=.../certs/ca.crt # get it from Flatland
 ...
+# robustness/resilience KPIs: the evaluator image of this very commit, published for every commit on main, else built here
+export ROBUSTNESS_EVALUATOR_IMAGE=ghcr.io/flatland-association/ai4realnet-railway-evaluator:$(git rev-parse HEAD)
+sudo docker pull "$ROBUSTNESS_EVALUATOR_IMAGE" || sudo docker build -f ai4realnet_orchestrators/railway/evaluator/Dockerfile -t "$ROBUSTNESS_EVALUATOR_IMAGE" .
 
 
 conda create -n railway-orchestrator python=3.13
@@ -200,7 +203,7 @@ only on the host:
 | `SCENARIOS_VOLUME_MOUNTPATH` | `/app/scenarios` | Where `SCENARIOS_VOLUME` is mounted. |
 | `SUDO` | `true` | Run the `docker` commands with `sudo`. |
 | `RAILWAY_ORCHESTRATOR_RUN_LOCAL` | `false` | `true`/`1`: run the policy in-process instead of in the submission's container (for local testing). |
-| `ROBUSTNESS_EVALUATOR_IMAGE` | - | Image in which the robustness/resilience KPIs (KPI-DF-069 to KPI-RF-078) evaluate a submission, isolated from the orchestrator: no network, no credentials, read-only. Has this repository and the railway requirements, e.g. the orchestrator's own image. Unset, these KPIs fail. |
+| `ROBUSTNESS_EVALUATOR_IMAGE` | - | Image in which the robustness/resilience KPIs (KPI-DF-069 to KPI-RF-078) evaluate a submission, isolated from the orchestrator: no network, no credentials, read-only. Built from `ai4realnet_orchestrators/railway/evaluator/Dockerfile` and published for every commit on `main` as `ghcr.io/flatland-association/ai4realnet-railway-evaluator:<commit SHA>`: use the SHA of the orchestrator's checkout (`git rev-parse HEAD`), so both run the same code; for a commit without a published image, build it under that name (see "Run orchestrator"). Unset, these KPIs fail. |
 | `ROBUSTNESS_EVALUATOR_WORKDIR` | `/app/ai4realnet_orchestrators` | Directory in that image from which `python -m ai4realnet_orchestrators.railway.robustness_eval` runs. |
 | `ROBUSTNESS_EVALUATOR_TIMEOUT` | `43200` | Seconds before the evaluator container is killed. |
 | `ROBUSTNESS_EVALUATOR_MEMORY`, `ROBUSTNESS_EVALUATOR_CPUS` | `4g`, `2` | Memory (no swap on top) and CPUs of the evaluator container. |
