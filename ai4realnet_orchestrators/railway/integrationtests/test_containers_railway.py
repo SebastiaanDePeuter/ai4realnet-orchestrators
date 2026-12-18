@@ -256,7 +256,7 @@ def _generic_run(benchmark_id, submission_data_url, task_queue_name, test_id, ve
 
 # https://stackoverflow.com/questions/21953835/run-subprocess-and-print-output-to-logging
 def exec_with_logging(exec_args: List[str], log_level_stdout=logging.DEBUG, log_level_stderr=logging.WARN, collect: bool = False):
-  logger.debug(f"/ Start %s", exec_args)
+  logger.debug("/ Start %s", exec_args)
   try:
     proc = subprocess.Popen(exec_args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     stdout, stderr = proc.communicate()
