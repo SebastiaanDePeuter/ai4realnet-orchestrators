@@ -5,8 +5,8 @@
 > makes CI green again (§11.2). Issue [#83](https://github.com/flatland-association/ai4realnet-orchestrators/issues/83)
 > ("Robustness/resilience KPIs (KPI-DF-069 to KPI-RF-078) run submitted code inside the orchestrator process",
 > chenkins). Branch `83-trusted-robustness-submissions`, PR
-> [#86](https://github.com/flatland-association/ai4realnet-orchestrators/pull/86), which closes #83 (the isolation is
-> an untracked follow-up, §1.4). Open questions: none (§9.1).
+> [#86](https://github.com/flatland-association/ai4realnet-orchestrators/pull/86), which relates to #83: #88, stacked on this
+> PR, isolates the evaluation and closes it (§9.2). Open questions: none (§9.1).
 >
 > **Why:** the robustness runner unpickles `.pkl`/`.zip` submissions in the orchestrator's process, so any submission
 > can run code there, with the orchestrator's credentials. The issue's real fix (isolating the evaluation) is a larger
@@ -67,7 +67,7 @@ Requirements:
 
 | Follow-up | Why not in this PR | From | Findings | Issue |
 |---|---|---|---|---|
-| Isolate the robustness evaluation from the orchestrator (a container per evaluation, or a step-wise policy interface), so trusted files no longer run with the orchestrator's credentials either. | A larger change of the runner; #83 is closed by this PR's interim protection (§9.2). | §2.1 | - | [#88](https://github.com/flatland-association/ai4realnet-orchestrators/pull/88) (option 1 of #83, stacked on this PR) |
+| Isolate the robustness evaluation from the orchestrator (a container per evaluation, or a step-wise policy interface), so trusted files no longer run with the orchestrator's credentials either. | A larger change of the runner; done by #88, which closes #83 (§9.2). | §2.1 | - | [#88](https://github.com/flatland-association/ai4realnet-orchestrators/pull/88) (option 1 of #83, stacked on this PR) |
 | Trust by submitter: FAB sends the submitter with the task, or gives the orchestrator a role to read it. | Needs a FAB change (payload or roles) (Q-1). | §3 | - | untracked |
 | An integration test of a robustness KPI submission through FAB: a trusted one runs, an untrusted one ends with the `FAILURE` message. | No integration test runs these KPIs yet; it needs a hosted `.pkl` fixture and the setting in the compose stack. | §4.2 | - | untracked |
 | Pin a reviewed file by its SHA-256, so a file can't change at a trusted location after its review. | Not chosen for now (Q-1); trust rests on who can write at the trusted locations (§2.2). | §2.2 | - | untracked |
@@ -292,7 +292,8 @@ only `http(s)` URLs.
 | 2026-12-16 | ✅ Filter on the submission data URL with a regular expression in `ROBUSTNESS_TRUSTED_SUBMISSION_DATA_URL_REGEX` (Q-1). | The orchestrator doesn't know the submitter (§3); a URL pattern needs no FAB change and no review per file version. Not chosen: file SHA-256, submitter IDs. | Trust rests on who can write at the matched locations (§2.2); pinning by hash is a follow-up (§1.4). |
 | 2026-12-16 | ✅ Reject all when unset (Q-2). | #83 is a security issue. | Breaking for deployments running these KPIs (§8.2). |
 | 2026-12-16 | ✅ Local paths under the same check (Q-3). | One check for every source; the tests keep their local fixture. | Tests set the pattern. |
-| 2026-12-16 | ✅ PR #86 closes #83 (chenkins). | Only trusted submissions run in the orchestrator, which is what the issue asks for until the evaluation is isolated. | The isolation is an untracked follow-up (§1.4). |
+| 2026-12-16 | ~~✅ PR #86 closes #83 (chenkins).~~ Replaced on 2026-12-18. | Only trusted submissions run in the orchestrator, which is what the issue asks for until the evaluation is isolated. | The isolation is an untracked follow-up (§1.4). |
+| 2026-12-18 | ✅ PR #86 relates to #83; #88, stacked on it, closes #83 (chenkins). | #88 does the issue's option 1 (an evaluator container); with both PRs closing #83, merging #86 would close it before the isolation lands. | #86 says `Relates to #83`; this PR's trust check guards #88's in-process path (`ROBUSTNESS_EVALUATE_IN_PROCESS`). |
 
 ### 9.3 Code Review Findings
 
@@ -313,7 +314,7 @@ conversation comments, and no TODOs are added. The PR review comment F-8 was add
 | — | F-6 | code review | design | low | `ai4realnet_orchestrators/railway/test_runner_robustness_resilience_kpi_069_077.py:854-870,894-903`, `ai4realnet_orchestrators/railway/test_robustness_resilience_kpi_069_077.py:71-73,144-146,172-174,197-199`: `_load_agent_from_pickle` and `_load_agent_from_zip` repeat the same local-path-or-download code, and the tests repeat the same pickle-writing lines four times. Fix: a `_fetch_submission(url, suffix)` returning a local path and whether to delete it (the one place where F-1's check could also live), and a `_write_pickle(path, obj)` test helper. Dropped: kept as is (chenkins, 2026-12-16). | refactor(railway): fetch robustness submissions in one place. |
 | — | F-7 | code review | naming | low | `ai4realnet_orchestrators/railway/test_runner_robustness_resilience_kpi_069_077.py:63,72,85,89`: one concept, three names: `TRUSTED_URL_REGEX_ENV`, `parse_trusted_url_regex`, `TRUSTED_SUBMISSION_DATA_URL_REGEX`, `is_trusted_submission_data_url`; `SNAPSHOT_INTERVAL` names its parser after the variable (`parse_snapshot_interval`). Fix: `parse_trusted_submission_data_url_regex` and `TRUSTED_SUBMISSION_DATA_URL_REGEX_ENV`. Dropped: kept as is (chenkins, 2026-12-16). | refactor(railway): name the trusted-URL helpers after their setting. |
 
-**Issue references:** PR #86 closes #83; no code comment names it since 0cba8fd (F-5). The `README.md` link stays as background.
+**Issue references:** PR #86 relates to #83, #88 closes it (§9.2); no code comment names it since 0cba8fd (F-5). The `README.md` link stays as background.
 
 ## 10. Glossary
 
