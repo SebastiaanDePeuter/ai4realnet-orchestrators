@@ -1,10 +1,12 @@
 # Railway integration test: read the own unpublished submission with the token
 
-> **Status:** plan of 2026-12-18, built on 2026-12-18 (527a7d7). Based on `main` `42d442a` (equal to the remote
+> **Status:** plan of 2026-12-18, built on 2026-12-18 (527a7d7, plan 579219b); review findings F-1–F-6 fixed
+> (2a57613–5718db9, §9.3). Based on `main` `42d442a` (equal to the remote
 > head). No issue: CI on `main` fails since
 > [flatland-benchmarks#761](https://github.com/flatland-association/flatland-benchmarks/pull/761) (merged
 > 2026-12-17, for [flatland-benchmarks#759](https://github.com/flatland-association/flatland-benchmarks/issues/759)).
-> Branch `759-railway-test-token`, PR not opened yet. Open questions: none (§9.1).
+> Branch `759-railway-test-token`, PR
+> [#89](https://github.com/flatland-association/ai4realnet-orchestrators/pull/89). Open questions: none (§9.1).
 >
 > **Why:** `test-ai4realnet-orchestrator-railway-integration` fails on `main` and on every PR. The test reads its own
 > submission's results without a token, and FAB now answers 404 for an unpublished submission read anonymously. The
@@ -63,7 +65,8 @@ None beyond the repo's.
 
 *What the built code gets wrong or ignores, each with the TODO or issue that tracks it.*
 
-- The header is set by hand on two calls; a new GET in the test needs it too until the client is bumped (§1.4).
+- The header is passed by hand on the GETs that read submissions or results; a new such GET needs it too until the
+  client is bumped (§1.4). Each script's client helper (`_fab_client`, `_get_fab`) returns it next to the client.
 
 ### 2.2 Assumptions
 
@@ -87,9 +90,12 @@ Not checked in code; they hold by construction of the test.
   flatland-benchmarks a3231fa5 (in #761) declares it and regenerates the client, but is in no release yet.
 - Evidence: CI on `main` 42d442a passed on 2026-12-17 11:50 UTC (before #761) and failed on 2026-12-18 (run 884);
   the backend log shows `GET /results/submissions/…: no token provided`, `Error response 404`.
-- No other code in the repo reads results or statuses (grep); the orchestrator only posts, with the token.
+- fab-clientlib 0.19.2 has 18 GETs without auth settings. Besides this test, only the manual script
+  `railway/test_submission.py` (skipped, "run manually") uses some on submissions or results: `submissions_get` and
+  `results_submissions_submission_ids_get` (grep, 2026-12-18). The orchestrator only posts, with the token; its health
+  checks (`health_live_get`) need none.
 
-Scope: the test only. The orchestrator, the runners and the pin stay as they are.
+Scope: the integration test and the manual script. The orchestrator, the runners and the pin stay as they are.
 
 ## 4. Solution strategy
 
@@ -132,6 +138,7 @@ for, the important interfaces, and the planned data model.*
 | Component | Responsibility | Change |
 |---|---|---|
 | `test_containers_railway.py` | Runs railway KPIs end to end against FAB. Not part of the orchestrator. | 🟨 modified: reads its own submission with the token. |
+| `test_submission.py` | Submits to a deployed FAB by hand and waits for the score. Not run in CI. | 🟨 modified: reads its own unpublished submission's results with the token. |
 
 ## 8. Crosscutting concepts
 
@@ -171,7 +178,21 @@ None.
 
 *Findings from code reviews, PR comments and TODOs, with their status and the commits that fix them.*
 
-None yet.
+PR [#89](https://github.com/flatland-association/ai4realnet-orchestrators/pull/89), based on `main` 42d442a; no review
+or conversation comments, and the branch adds no `TODO` to code (2026-12-18). Code review findings (F-1–F-6) were
+added on 2026-12-18, at 579219b (F-3–F-6 from a repo-wide check of the same patterns); their line numbers refer to it. Fixed: ✅ fixed, ⏭️ taken over by a follow-up (§1.4),
+— dropped, empty: open.
+
+| Fixed | ID | Source | Category | Severity | Finding | Commit message |
+|---|---|---|---|---|---|---|
+| ✅ | F-1 | code review | security | low | `ai4realnet_orchestrators/railway/integrationtests/test_containers_railway.py:198,218`, `ai4realnet_orchestrators/railway/test_submission.py:105`: `logger.info(token)` / `print(token)` write the whole token response, access token included, into the CI log and the terminal. The integration test's token is short-lived and only for the test realm; the manual script's is for a deployed FAB (`ai4realnet-int`). Log only that a token was fetched. On `main` as well. Fixed in 2a57613 (S-3), e63d547 (S-4): only "FAB token fetched" is logged; the manual script prints nothing. | refactor(railway): build the integration test's FAB client and auth headers in one place, without logging the token. |
+| ✅ | F-2 | code review | design | low | `ai4realnet_orchestrators/railway/integrationtests/test_containers_railway.py:193-218`: the token fetch and `DefaultApi` setup are repeated verbatim (the second fetch gets a fresh token after the long task run), and `auth_headers` is built from it by hand. A helper `_fab_client() -> Tuple[DefaultApi, Dict[str, str]]` returning the client and its auth headers makes it hard to forget the header on the next read (§2.1). The duplication was on `main` as well. Fixed in 2a57613 (S-3): `_fab_client()` returns the client and its auth headers. | refactor(railway): build the integration test's FAB client and auth headers in one place, without logging the token. |
+| ✅ | F-3 | code review | bug | medium | `ai4realnet_orchestrators/railway/test_submission.py:51-61`: the manual script reads its own new, unpublished submission's results without a token (`results_submissions_submission_ids_get` has no auth settings up to 0.21.0). Since flatland-benchmarks#761, FAB leaves out unpublished submissions it doesn't show to the caller, so `results.body[0]` fails with `IndexError` and the submission is never published at the end. Same cause as S-1. Fix: `_get_fab()` returns the auth headers too, passed to the results GETs. Fixed in e63d547 (S-4). | fix(railway): read the own submission with the token in the manual submission script. |
+| ✅ | F-4 | code review | dead-code | low | `ai4realnet_orchestrators/railway/test_submission.py:51,59`: each results read is done twice, the first result thrown away. Drop the first call. On `main` as well. Fixed in e63d547 (S-4). | fix(railway): read the own submission with the token in the manual submission script. |
+| ✅ | F-5 | code review | bug | low | `ai4realnet_orchestrators/railway/test_submission.py:19-23`: `test_get_submissions` passes `submitted_by`, which `submissions_get` doesn't take in 0.19.2 or 0.21.0 (pydantic `ValidationError`), and `GET /submissions` lists only published submissions for everyone. To list the own ones, use `submissions_own_get` (it sends the token itself) and keep the benchmark's. On `main` as well; a skipped manual test. Fixed in 854a590 (S-5). | fix(railway): list the own submissions with submissions_own_get in the manual submission script. |
+| ✅ | F-6 | code review | style | low | `ai4realnet_orchestrators/railway/integrationtests/test_containers_railway.py:258`: f-string without placeholders (flake8 F541). On `main` as well. Fixed in 5718db9 (S-6). | style(railway): drop an f-string without placeholders in the integration test. |
+
+**Issue references:** no issue; the code names none.
 
 ## 10. Glossary
 
@@ -192,7 +213,11 @@ None yet.
 | ID | Findings | Step | Category | Severity | Commit message | Commit(s) | Needs | Blocked by |
 |---|---|---|---|---|---|---|---|---|
 | ✅ S-1 | - | Pass the token on the results and statuses GETs. | test | high | test(railway): pass the token when reading the submission's results and statuses, for unpublished submissions. | 527a7d7 | - | - |
-| 💡 S-2 | - | This plan. | docs | low | docs(plans): plan reading the railway test's unpublished submission with the token. | | S-1 | - |
+| ✅ S-2 | - | This plan. | docs | low | docs(plans): plan reading the railway test's unpublished submission with the token. | 579219b | S-1 | - |
+| ✅ S-3 | F-1, F-2 | `_fab_client()` in the integration test: the client and its auth headers in one place, the token no longer logged. | design | low | refactor(railway): build the integration test's FAB client and auth headers in one place, without logging the token. | 2a57613 | S-1 | - |
+| ✅ S-4 | F-1, F-3, F-4 | `_get_fab()` of the manual script returns the auth headers, passed to the results GETs; the token no longer printed; the duplicate reads dropped. | bug | medium | fix(railway): read the own submission with the token in the manual submission script. | e63d547 | S-1 | - |
+| ✅ S-5 | F-5 | `test_get_submissions` lists the own submissions with `submissions_own_get`, filtered by the benchmark. | bug | low | fix(railway): list the own submissions with submissions_own_get in the manual submission script. | 854a590 | S-4 | - |
+| ✅ S-6 | F-6 | Drop the `f` of an f-string without placeholders. | style | low | style(railway): drop an f-string without placeholders in the integration test. | 5718db9 | S-3 | - |
 
 ## 12. Change inventory
 
@@ -212,6 +237,7 @@ None yet.
 
 | File | Changes |
 |---|---|
-| `ai4realnet_orchestrators/railway/integrationtests/test_containers_railway.py` | `_generic_run`: `auth_headers` passed as `_headers` to both GETs, with a comment why. |
+| `ai4realnet_orchestrators/railway/integrationtests/test_containers_railway.py` | `_generic_run`: `auth_headers` passed as `_headers` to both GETs (S-1); `_fab_client()` builds the client and the headers, logs no token (S-3); `exec_with_logging`: no f-string without placeholders (S-6). |
+| `ai4realnet_orchestrators/railway/test_submission.py` | `_get_fab()` returns `(fab, auth_headers)` and prints no token; `_headers` on `results_submissions_submission_ids_get`; the duplicate reads dropped (S-4); `test_get_submissions` uses `submissions_own_get` (S-5). |
 
 Unchanged on purpose: `requirements.txt` (pin), `.github/workflows/checks.yaml`, the orchestrator.
