@@ -192,6 +192,36 @@ def test_init_refuses_docker_urls_as_unsupported(trusted_file, url):
         _runner().init(submission_data_url=url, submission_id=SUBMISSION_ID)
 
 
+@pytest.mark.parametrize("url", [
+    "https://minio.example.org/trusted-agents/docker-baseline.pkl",
+    "https://minio.example.org/trusted-agents/docker-baseline.zip",
+    "/opt/docker-experiments/agent.pkl",
+])
+def test_is_docker_url_is_false_for_files_named_docker(url):
+    assert not MultiAttackerRobustnessTestRunner._is_docker_url(url)
+
+
+def test_init_loads_a_trusted_file_named_docker_as_a_pickle(tmp_path, monkeypatch):
+    # a file is never an image: "docker" in its path doesn't make it one
+    path = tmp_path / "docker-experiments" / "agent.pkl"
+    path.parent.mkdir()
+    with open(path, "wb") as f:
+        pickle.dump(ForwardPolicy(), f)
+    monkeypatch.setattr(runner_module, "TRUSTED_SUBMISSION_DATA_URL_REGEX", re.compile(re.escape(str(path))))
+    runner = _runner()
+    runner.init(submission_data_url=str(path), submission_id=SUBMISSION_ID)
+    assert runner._defender_agent is not None
+
+
+def test_init_rejects_an_untrusted_file_named_docker_as_not_allowed(trusted_file):
+    # goes through the trust check like any other file, not the Docker branch
+    when(requests).get(...).thenRaise(AssertionError("must not download"))
+    with pytest.raises(TaskExecutionError) as e:
+        _runner().init(submission_data_url="https://evil.example.com/docker-baseline.pkl", submission_id=SUBMISSION_ID)
+    assert e.value.message == UNTRUSTED_URL_MESSAGE
+    verify(requests, times=0).get(...)
+
+
 @pytest.fixture
 def trusted_file(tmp_path, monkeypatch):
     """A real absolute UNIX path, and a pattern that allows only it and TRUSTED_URL."""

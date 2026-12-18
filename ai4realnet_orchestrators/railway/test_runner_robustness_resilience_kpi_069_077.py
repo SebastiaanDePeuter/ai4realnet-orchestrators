@@ -1036,6 +1036,9 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
 
     @staticmethod
     def _is_docker_url(url: str) -> bool:
+        # a .pkl/.zip file is a file, even if "docker" appears in its URL or path
+        if url.endswith(('.pkl', '.zip')):
+            return False
         return url.startswith(('ghcr.io/', 'docker://')) or 'docker' in url.lower()
 
     def _load_agent_from_docker(self, url: str):
