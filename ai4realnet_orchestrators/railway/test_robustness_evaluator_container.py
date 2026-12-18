@@ -276,3 +276,46 @@ def test_submission_in_the_container_reaches_nothing(runner, monkeypatch):
         "cap_eff": 0,
         "no_new_privs": "1",
     }
+
+# --- The real evaluator image: needs Docker and flatland-benchmarks ----------------------
+
+# The flatland-benchmarks checkout this repository is nested in (evaluation/ai4realnet_orchestrators), whose
+# docker-compose.yml builds the railway orchestrator's image, which the README suggests as the evaluator image.
+COMPOSE_ROOT = REPO_ROOT.parents[1]
+COMPOSE_SERVICE = "ai4realnet-orchestrator-railway"
+
+# Unpickled, it is a policy that always moves forward; defined in the pickle, so the image needs no test code.
+FORWARD_POLICY = "type('Forward', (), {'act_many': lambda self, handles, obs: {h: 2 for h in handles}})()"
+
+
+class ForwardPolicyPickle:
+    def __reduce__(self):
+        return eval, (FORWARD_POLICY,)
+
+
+def _evaluator_image() -> str:
+    """ROBUSTNESS_EVALUATOR_TEST_IMAGE, else the orchestrator's image, built by docker compose (cached)."""
+    image = os.environ.get("ROBUSTNESS_EVALUATOR_TEST_IMAGE")
+    if image:
+        return image
+    compose = ["docker", "compose", "--profile", "full"]
+    subprocess.run(compose + ["build", COMPOSE_SERVICE], cwd=COMPOSE_ROOT, check=True, timeout=3600)
+    images = subprocess.run(compose + ["config", "--images", COMPOSE_SERVICE], cwd=COMPOSE_ROOT, check=True,
+                            capture_output=True, text=True, timeout=60).stdout.split()
+    assert len(images) == 1, images
+    return images[0]
+
+
+@pytest.mark.integration
+def test_evaluator_image_evaluates_a_submission(runner, monkeypatch):
+    """robustness_eval in the image a deployment uses, with every isolation flag: read-only, user 65534."""
+    monkeypatch.setattr(robustness, "SUDO", False)
+    monkeypatch.setattr(robustness, "ROBUSTNESS_EVALUATOR_IMAGE", _evaluator_image())
+    runner.NUM_EPISODES = 1
+    runner._submission_format = "pkl"
+    runner._submission_bytes = pickle.dumps(ForwardPolicyPickle())
+
+    metrics = runner._run_in_container(SCENARIO_ID)
+
+    assert set(metrics) == set(METRICS)
+    assert all(math.isfinite(v) for v in metrics.values())
