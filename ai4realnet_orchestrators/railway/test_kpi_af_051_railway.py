@@ -58,7 +58,7 @@ def _stub_trajectory(run_subdir):
 def test_time_per_step_excludes_start_up(runner):
   # start-ups 2.0, 1.5, 1.8 -> min 1.5; full run 2.5 -> (2.5 - 1.5) / (11 - 1)
   _stub_runs(runner, [2.0, 1.5, 1.8, 2.5])
-  _stub_trajectory("")
+  _stub_trajectory("/full")
   result = runner.run_scenario(SCENARIO_ID, SUBMISSION_ID)
   assert result["primary"] == pytest.approx(0.1)
   assert result["punctuality"] == pytest.approx(0.75)

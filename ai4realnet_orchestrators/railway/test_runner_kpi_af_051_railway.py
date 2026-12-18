@@ -6,13 +6,8 @@ from typing import List
 
 from flatland.trajectories.trajectories import Trajectory
 
-from ai4realnet_orchestrators.fab_exec_utils import exec_with_logging
 from ai4realnet_orchestrators.railway.abstract_test_runner_railway import AbtractTestRunnerRailway
 from ai4realnet_orchestrators.railway.test_runner_kpi_pf_026_railway import mean_punctuality_aggregator
-
-DATA_VOLUME = os.environ.get("DATA_VOLUME")
-SCENARIOS_VOLUME = os.environ.get("SCENARIOS_VOLUME")
-SUDO = os.environ.get("SUDO", "true").lower() == "true"
 
 DATA_VOLUME_MOUNTPATH = os.environ.get("DATA_VOLUME_MOUNTPATH", "/app/data")
 SCENARIOS_VOLUME_MOUNTPATH = os.environ.get("SCENARIOS_VOLUME_MOUNTPATH", "/app/scenarios")
@@ -29,46 +24,17 @@ logger = logging.getLogger(__name__)
 
 # KPI-AF-051: AI-Agent Scalability Testing (Railway)
 class TestRunner_KPI_AF_051_Railway(AbtractTestRunnerRailway):
+  submission_cpus = CPUS
 
   def __init__(self, *args, **kwargs):
     super().__init__(*args, **kwargs)
     self._last_simulation_time = None
 
   def exec(self, generate_policy_args: List[str], scenario_id: str, submission_id: str, subdir: str):
-    """Override to time only the simulation, excluding Docker setup overhead."""
+    """Times only the simulation: in Docker the base class times the container run alone (with `submission_cpus`),
+    in-process this times the policy run."""
     if not RAILWAY_ORCHESTRATOR_RUN_LOCAL:
-      if not DATA_VOLUME or not SCENARIOS_VOLUME:
-        raise RuntimeError("DATA_VOLUME and SCENARIOS_VOLUME must be set when running via Docker")
-      # Setup (not timed): mkdir, chmod, pull
-      args = ["docker", "run", "--rm", "-v", f"{DATA_VOLUME}:/vol", "alpine:latest", "mkdir", "-p", f"/vol/{subdir}"]
-      exec_with_logging(args if not SUDO else ["sudo"] + args)
-      args = ["docker", "run", "--rm", "-v", f"{DATA_VOLUME}:/vol", "alpine:latest", "chmod", "-R", "a=rwx",
-              f"/vol/{submission_id}/{self.test_id}/{scenario_id}"]
-      exec_with_logging(args if not SUDO else ["sudo"] + args)
-      args = ["docker", "pull", self.submission_data_url, ]
-      exec_with_logging(args if not SUDO else ["sudo"] + args)
-
-      # Simulation (timed)
-      args = [
-               "docker", "run",
-               "--rm",
-               f"--cpus={CPUS}",
-               "-v", f"{DATA_VOLUME}:{DATA_VOLUME_MOUNTPATH}",
-               "-v", f"{SCENARIOS_VOLUME}:{SCENARIOS_VOLUME_MOUNTPATH}",
-               "--security-opt=no-new-privileges",
-               "-e", "PYTHONUNBUFFERED=1",
-               "-e", "OAUTHLIB_INSECURE_TRANSPORT=1",
-               self.submission_data_url,
-               "flatland-trajectory-generate-from-policy",
-             ] + generate_policy_args
-      start = time.perf_counter()
-      exec_with_logging(args if not SUDO else ["sudo"] + args, log_level_stdout=logging.DEBUG)
-      self._last_simulation_time = time.perf_counter() - start
-
-      # Cleanup (not timed)
-      args = ["docker", "run", "--rm", "-v", f"{DATA_VOLUME}:/vol", "alpine:latest", "chmod", "-R", "a=rwx",
-              f"/vol/{submission_id}/{self.test_id}/{scenario_id}"]
-      exec_with_logging(args if not SUDO else ["sudo"] + args)
+      super().exec(generate_policy_args, scenario_id, submission_id, subdir)
     else:
       from flatland.trajectories.policy_runner import generate_trajectory_from_policy
       Path(f"{DATA_VOLUME_MOUNTPATH}/{subdir}").mkdir(parents=True, exist_ok=True)
@@ -103,9 +69,10 @@ class TestRunner_KPI_AF_051_Railway(AbtractTestRunnerRailway):
     logger.info(f"startup_seconds: {startup_seconds}")
 
     # Start-up and full run are separate executions, so on short scenarios noise can make the full run no longer than start-up; retry then.
-    # Each retry needs its own (empty) data dir, as flatland appends to an existing trajectory.
+    # Each retry needs its own (empty) data dir, as flatland appends to an existing trajectory. Every run gets a sibling
+    # folder of its own, so no run's container sees another run's output.
     for k in range(STARTUP_REPEATS):
-      run_subdir = subdir if k == 0 else f"{subdir}/retry_{k}"
+      run_subdir = f"{subdir}/full" if k == 0 else f"{subdir}/retry_{k}"
       self.exec(["--data-dir", f"{DATA_VOLUME_MOUNTPATH}/{run_subdir}"] + generate_policy_args, scenario_id, submission_id, run_subdir)
       total_time_seconds = self._last_simulation_time
       logger.info(f"total_time_seconds: {total_time_seconds}")
