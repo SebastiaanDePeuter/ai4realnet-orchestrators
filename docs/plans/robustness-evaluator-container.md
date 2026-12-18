@@ -77,7 +77,7 @@ Requirements:
 | Follow-up | Why not in this PR | From | Findings | Issue |
 |---|---|---|---|---|
 | Compute the metrics outside the submission's reach: the policy in its own process (inside the container) or container (option 2 of #83), only observations and actions crossing. | A larger change of the runner and the attackers; #88's "Not covered" names it. | Limitations, Q-1 | F-1 | [#90](https://github.com/flatland-association/ai4realnet-orchestrators/issues/90) |
-| Bound the download of in-process submissions (`_load_agent_from_pickle`, `_load_agent_from_zip`) as `_fetch_submission` does. | Trusted URLs only (#86); unchanged from `main`. | Limitations | - | - |
+| Bound the download of in-process submissions (`_load_agent_from_pickle`, `_load_agent_from_zip`) as `_fetch_submission` does. | Trusted URLs only (#86); unchanged from `main`. | Limitations | - | untracked |
 
 ## 2. Constraints
 
@@ -172,13 +172,13 @@ No screenshots: nothing visible changes.
 | ID | Requirement | Test or check | Result | Screenshots |
 |---|---|---|---|---|
 | REQ-1 | Not loaded in the orchestrator | `test_init_does_not_load_the_submission` (a hostile pickle) | ✅ | - |
-| REQ-2 | Isolated container | `test_docker_args_isolate_the_container`; `test_submission_in_the_container_reaches_nothing` (needs Docker) | ✅ flags; 💡 `test_evaluator_image_evaluates_a_submission` (integration, the image of `evaluator/Dockerfile`, S-9) runs only in CI: no Docker in the sandbox (F-4, 15ef111) | - |
+| REQ-2 | Isolated container | `test_docker_args_isolate_the_container`; `test_submission_in_the_container_reaches_nothing` (needs Docker) | ✅ flags; ✅ `test_evaluator_image_evaluates_a_submission` (integration): the image of `evaluator/Dockerfile` builds and evaluates a submission read-only as user 65534, in CI run 895 on 841d5d4 (2026-12-18). S-5's first version, with the compose-built orchestrator image, failed in run 894: `docker compose config --images <service>` also lists the service's dependencies; S-9 replaced it (F-4) | - |
 | REQ-3 | Only KPI values back | `test_invalid_evaluator_output_is_rejected`, `test_only_kpi_metrics_are_kept`, `test_docker_run_*` | ✅ | - |
 | REQ-4 | Values not chosen by the submission | Forging pickle against `robustness_eval` (2026-12-18, local) | ❌ accepted (F-1) | - |
 | REQ-5 | In-process for trusted runs | `test_robustness_resilience_kpi_069_077.py` with `EVALUATE_IN_PROCESS = True`; the local script | ✅ | - |
 | REQ-6 | Documented | `README.md` settings table, KPI README | ✅; the trusted-URL row corrected (F-2) | - |
 | NFR-2 | Fail closed | `test_run_scenario_without_image_fails`, timeout and output-size tests; `test_fetch_submission_*` (size limit), `test_docker_run_drops_the_log_beyond_its_limit` (F-5) | ✅ | - |
-| NFR-3 | Other KPIs unchanged | Railway unit tests and `test_orchestrator.py`: 225 passed, 6 skipped (2026-12-18); with S-3–S-6 231 passed, 6 skipped; CI on #88 | ✅ | - |
+| NFR-3 | Other KPIs unchanged | Railway unit tests and `test_orchestrator.py`: 225 passed, 6 skipped (2026-12-18); with S-3–S-6 231 passed, 6 skipped; CI run 895 on 841d5d4 green (railway 217 passed, 4 skipped; integration 3 passed) | ✅ | - |
 
 ### 4.3 Evaluator container (REQ-1–REQ-3)
 
@@ -339,7 +339,7 @@ follow-up (§1.4).
 | ⏭️ | F-1 | code review | security | high | `ai4realnet_orchestrators/railway/robustness_eval.py:58-66`, `test_runner_robustness_resilience_kpi_069_077.py:1034`: the submission runs in the process that computes and prints the metrics, so it can print its own: a pickle whose `__reduce__` writes `{"metrics": {…: 1.0}}` to the saved stdout descriptor and calls `os._exit(0)` gets all ten values accepted by `_parse_evaluator_result` (checked locally, 2026-12-18). Documented in the code (line 123-126) and the KPI README (line 727), but #83 names it as a problem. Open: follow-up #90 (Q-1 a). | fix(railway): compute the robustness metrics outside the submission's process. |
 | ✅ | F-2 | code review | docs | low | `README.md:210`: the `ROBUSTNESS_TRUSTED_SUBMISSION_DATA_URL_REGEX` row still says the KPIs "unpickle the submission in the orchestrator's process"; with #88 that holds only with `ROBUSTNESS_EVALUATE_IN_PROCESS=true`, and the setting matters only then. Fixed in 47c5cda (S-3). | docs(railway): say the trusted URL pattern applies only to in-process robustness evaluation. |
 | ✅ | F-3 | code review | docs | low | `test_runner_robustness_resilience_kpi_069_077.py:362,919`, `test_robustness_evaluator_container.py:3`: code comments name "#83", which #88 closes; #86 removed such references (its F-5). Fixed in 21587f2 (S-4). | docs(railway): describe the evaluator container without the issue number. |
-| ✅ | F-4 | code review | test-coverage | medium | `test_robustness_evaluator_container.py:258`: the only Docker test runs a probe in `python:3.13-slim`; nothing runs `robustness_eval` in the image a deployment uses, read-only and as user 65534 (e.g. a framework file not readable, or a library writing to `$HOME` outside `/tmp`), so such a failure shows only in production. Fixed in 15ef111 (S-5). | test(railway): run the evaluator entry point in the orchestrator image in CI. |
+| ✅ | F-4 | code review | test-coverage | medium | `test_robustness_evaluator_container.py:258`: the only Docker test runs a probe in `python:3.13-slim`; nothing runs `robustness_eval` in the image a deployment uses, read-only and as user 65534 (e.g. a framework file not readable, or a library writing to `$HOME` outside `/tmp`), so such a failure shows only in production. Fixed in 15ef111 (S-5), 03e02c4 (S-9): the test runs the image of `evaluator/Dockerfile`, which a deployment uses since S-7. | test(railway): run the evaluator entry point in the orchestrator image in CI. |
 | ✅ | F-5 | code review | robustness | low | `test_runner_robustness_resilience_kpi_069_077.py:923,994`: the download is read into memory without a size limit (as on `main`), and the container's stderr is logged without a limit, so a submission can fill the orchestrator's memory or log. Fixed in 08d0cb8 (S-6). | fix(railway): bound the robustness submission size and the evaluator's log output. |
 
 **Issue references:** #88 says "Closes #83 (option 1)"; no code comment names #83 since 21587f2 (F-3). It closes #83
