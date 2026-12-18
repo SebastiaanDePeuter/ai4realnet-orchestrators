@@ -363,12 +363,9 @@ def test_submission_in_the_container_reaches_nothing(runner, monkeypatch):
     }
 
 
-# --- The real evaluator image: needs Docker and flatland-benchmarks ----------------------
+# --- The real evaluator image: needs Docker ------------------------------------------------
 
-# The flatland-benchmarks checkout this repository is nested in (evaluation/ai4realnet_orchestrators), whose
-# docker-compose.yml builds the railway orchestrator's image, which the README suggests as the evaluator image.
-COMPOSE_ROOT = REPO_ROOT.parents[1]
-COMPOSE_SERVICE = "ai4realnet-orchestrator-railway"
+EVALUATOR_DOCKERFILE = REPO_ROOT / "ai4realnet_orchestrators" / "railway" / "evaluator" / "Dockerfile"
 
 # Unpickled, it is a policy that always moves forward; defined in the pickle, so the image needs no test code.
 FORWARD_POLICY = "type('Forward', (), {'act_many': lambda self, handles, obs: {h: 2 for h in handles}})()"
@@ -380,16 +377,13 @@ class ForwardPolicyPickle:
 
 
 def _evaluator_image() -> str:
-    """ROBUSTNESS_EVALUATOR_TEST_IMAGE, else the orchestrator's image, built by docker compose (cached)."""
+    """ROBUSTNESS_EVALUATOR_TEST_IMAGE, else the image of evaluator/Dockerfile, built from this checkout."""
     image = os.environ.get("ROBUSTNESS_EVALUATOR_TEST_IMAGE")
     if image:
         return image
-    compose = ["docker", "compose", "--profile", "full"]
-    subprocess.run(compose + ["build", COMPOSE_SERVICE], cwd=COMPOSE_ROOT, check=True, timeout=3600)
-    images = subprocess.run(compose + ["config", "--images", COMPOSE_SERVICE], cwd=COMPOSE_ROOT, check=True,
-                            capture_output=True, text=True, timeout=60).stdout.split()
-    assert len(images) == 1, images
-    return images[0]
+    image = "ai4realnet-railway-evaluator:test"
+    subprocess.run(["docker", "build", "-f", str(EVALUATOR_DOCKERFILE), "-t", image, str(REPO_ROOT)], check=True, timeout=3600)
+    return image
 
 
 @pytest.mark.integration
