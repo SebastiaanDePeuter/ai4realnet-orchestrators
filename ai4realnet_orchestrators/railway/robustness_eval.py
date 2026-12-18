@@ -25,6 +25,9 @@ SUBMISSION_ID = "evaluator"
 
 def evaluate(test_id: str, scenario_id: str, submission_format: str, submission: bytes, episodes: int) -> Dict[str, float]:
     """All metrics of the submission, evaluated in this process."""
+    import re
+
+    from ai4realnet_orchestrators.railway import test_runner_robustness_resilience_kpi_069_077 as runner_module
     from ai4realnet_orchestrators.railway.test_runner_robustness_resilience_kpi_069_077 import MultiAttackerRobustnessTestRunner
 
     runner = MultiAttackerRobustnessTestRunner(test_id=test_id, scenario_ids=[scenario_id], benchmark_id=None)
@@ -34,6 +37,8 @@ def evaluate(test_id: str, scenario_id: str, submission_format: str, submission:
         path = os.path.join(tmp, f"submission.{submission_format}")
         with open(path, "wb") as f:
             f.write(submission)
+        # the container is what isolates the submission: it trusts the one file it was given, as the local script does
+        runner_module.TRUSTED_SUBMISSION_DATA_URL_REGEX = re.compile(re.escape(path))
         runner.init(submission_data_url=path, submission_id=SUBMISSION_ID)
         metrics = runner._run_complete_evaluation(scenario_id, SUBMISSION_ID)
     return {key: float(value) for key, value in metrics.items()}

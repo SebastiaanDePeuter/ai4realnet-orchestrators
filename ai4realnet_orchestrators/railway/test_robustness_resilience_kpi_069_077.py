@@ -77,7 +77,10 @@ def pkl_submission(tmp_path, monkeypatch):
 
 
 def _runner() -> MultiAttackerRobustnessTestRunner:
-    return MultiAttackerRobustnessTestRunner(test_id=TEST_ID, scenario_ids=[SCENARIO_ID], benchmark_id=BENCHMARK_ID)
+    runner = MultiAttackerRobustnessTestRunner(test_id=TEST_ID, scenario_ids=[SCENARIO_ID], benchmark_id=BENCHMARK_ID)
+    # the trusted-URL check guards the in-process path; the evaluator container has its own tests
+    runner.EVALUATE_IN_PROCESS = True
+    return runner
 
 
 def test_pkl_submission_is_evaluated(pkl_submission):

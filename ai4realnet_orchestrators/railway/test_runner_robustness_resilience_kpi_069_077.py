@@ -360,7 +360,7 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
         try:
             if submission_data_url is not None and not self.EVALUATE_IN_PROCESS:
                 # Never unpickled here: the evaluator container loads it (#83).
-                if submission_data_url.startswith(('ghcr.io/', 'docker://')) or 'docker' in submission_data_url.lower():
+                if self._is_docker_url(submission_data_url):
                     self._load_agent_from_docker(submission_data_url)
                 self._submission_format = "zip" if submission_data_url.endswith('.zip') else "pkl"
                 self._submission_bytes = self._fetch_submission(submission_data_url)
