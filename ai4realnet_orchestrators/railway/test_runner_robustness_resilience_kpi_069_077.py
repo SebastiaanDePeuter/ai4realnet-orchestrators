@@ -28,10 +28,12 @@ import logging
 import os
 import sys
 import pickle
+import re
 import tempfile
 import zipfile
 import requests
-from typing import Dict, List
+from typing import Dict, List, Optional
+from urllib.parse import unquote, urlsplit
 
 import numpy as np
 
@@ -51,7 +53,55 @@ from test_runner import TestRunner
 # KPI-RF-078 target; defined next to the metric it belongs to.
 from evaluation_framework.metrics import REWARD_PER_ACTION_TARGET_RATIO
 
+from ai4realnet_orchestrators.orchestrator import TaskExecutionError
+
 logger = logging.getLogger(__name__)
+
+# ============================================================================
+# Trusted submission data URLs: these KPIs unpickle the submission in the orchestrator's process
+# ============================================================================
+
+TRUSTED_URL_REGEX_ENV = "ROBUSTNESS_TRUSTED_SUBMISSION_DATA_URL_REGEX"
+
+UNTRUSTED_URL_MESSAGE = (
+    "The submission data URL is not allowed for the robustness/resilience KPIs. "
+    "Please contact the administrator."
+)
+
+
+def parse_trusted_url_regex(value: Optional[str]) -> Optional["re.Pattern[str]"]:
+    """
+    The pattern of submission data URLs (or local paths) these KPIs may load, from
+    ROBUSTNESS_TRUSTED_SUBMISSION_DATA_URL_REGEX. None (unset or blank) allows none: the
+    runner unpickles submissions in the orchestrator's process, so it fails closed.
+    """
+    if value is None or value.strip() == "":
+        return None
+    try:
+        return re.compile(value)
+    except re.error as e:
+        raise ValueError(f"{TRUSTED_URL_REGEX_ENV} is not a valid regular expression: {e}") from e
+
+
+def has_dot_segments(url: str) -> bool:
+    """
+    Whether the path has a "." or ".." segment, also percent-encoded. requests removes them before sending and the
+    file system resolves them, so the file fetched would not be the one the pattern matched.
+    """
+    path = urlsplit(url).path if "://" in url else url
+    return any(segment in (".", "..") for segment in unquote(path).split("/"))
+
+
+def is_trusted_submission_data_url(url: str, pattern: Optional["re.Pattern[str]"]) -> bool:
+    """
+    The whole URL must match, so a trusted location in a query string or after another host doesn't pass; a URL
+    with dot segments never does.
+    """
+    return pattern is not None and not has_dot_segments(url) and pattern.fullmatch(url) is not None
+
+
+# read at import, so an invalid pattern stops the worker at startup
+TRUSTED_SUBMISSION_DATA_URL_REGEX = parse_trusted_url_regex(os.environ.get(TRUSTED_URL_REGEX_ENV))
 
 # ============================================================================
 # KPI ID Mapping
@@ -267,12 +317,17 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
                 )
                 self._use_baseline_defender = True
                 self._defender_agent = None
+            elif self._is_docker_url(submission_data_url):
+                # refused as unsupported before the trust check: it loads nothing
+                self._defender_agent = self._load_agent_from_docker(submission_data_url)
+            elif not is_trusted_submission_data_url(submission_data_url, TRUSTED_SUBMISSION_DATA_URL_REGEX):
+                # before any download or unpickling; the URL itself stays in the log, not in the message to FAB
+                logger.warning(f"Submission data URL not allowed by {TRUSTED_URL_REGEX_ENV}: {submission_data_url}")
+                raise TaskExecutionError(message=UNTRUSTED_URL_MESSAGE, status={"orchestrator": "FAILED"})
             elif submission_data_url.endswith('.pkl'):
                 self._defender_agent = self._load_agent_from_pickle(submission_data_url)
             elif submission_data_url.endswith('.zip'):
                 self._defender_agent = self._load_agent_from_zip(submission_data_url)
-            elif submission_data_url.startswith(('ghcr.io/', 'docker://')) or 'docker' in submission_data_url.lower():
-                self._defender_agent = self._load_agent_from_docker(submission_data_url)
             else:
                 # Default: try pickle
                 self._defender_agent = self._load_agent_from_pickle(submission_data_url)
@@ -978,6 +1033,13 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
             )
             return 0.0
         return float(np.mean(defined))
+
+    @staticmethod
+    def _is_docker_url(url: str) -> bool:
+        # a .pkl/.zip file is a file, even if "docker" appears in its URL or path
+        if url.endswith(('.pkl', '.zip')):
+            return False
+        return url.startswith(('ghcr.io/', 'docker://')) or 'docker' in url.lower()
 
     def _load_agent_from_docker(self, url: str):
         """
