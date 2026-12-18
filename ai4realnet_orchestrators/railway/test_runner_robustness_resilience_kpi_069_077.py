@@ -359,7 +359,7 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
         # Determine submission format and load agent
         try:
             if submission_data_url is not None and not self.EVALUATE_IN_PROCESS:
-                # Never unpickled here: the evaluator container loads it (#83).
+                # Never unpickled here: the evaluator container loads it.
                 if self._is_docker_url(submission_data_url):
                     self._load_agent_from_docker(submission_data_url)
                 self._submission_format = "zip" if submission_data_url.endswith('.zip') else "pkl"
@@ -916,7 +916,7 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
         return attackers
 
     # ------------------------------------------------------------------
-    # Evaluator container (#83)
+    # Evaluator container
     # ------------------------------------------------------------------
 
     @staticmethod

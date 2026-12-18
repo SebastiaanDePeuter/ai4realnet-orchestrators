@@ -1,6 +1,6 @@
 """
 The robustness/resilience runner (KPI-DF-069 to KPI-RF-078) never loads a submission in
-the orchestrator process, but in the evaluator container (#83): the orchestrator side,
+the orchestrator process, but in the evaluator container: the orchestrator side,
 the entry point robustness_eval.py and, where Docker is available, the sandbox itself.
 """
 
