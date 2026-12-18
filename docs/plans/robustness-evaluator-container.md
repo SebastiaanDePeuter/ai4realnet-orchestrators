@@ -7,6 +7,8 @@
 > unpickle submissions in the orchestrator"). Branch `83-robustness-evaluator-container`, PR
 > [#88](https://github.com/flatland-association/ai4realnet-orchestrators/pull/88) (CleverManu, with one commit by
 > chenkins). Open questions: none (§9.1).
+> On the VM the orchestrator runs from a git clone, so there is no orchestrator image to reuse: #88 adds the evaluator's own
+> image, published for every commit on `main` (S-7–S-9).
 >
 > **Why:** a `.pkl`/`.zip` submission for KPI-DF-069 to KPI-RF-078 runs any code it carries when it is loaded. On
 > `main` it is loaded in the orchestrator, so only submissions from trusted URLs run (#86). #88 moves the loading and
@@ -103,8 +105,11 @@ The code keeps the same list in the comment above `ROBUSTNESS_EVALUATOR_IMAGE`
 
 Not checked in code; they hold by construction of the deployment.
 
-- `ROBUSTNESS_EVALUATOR_IMAGE` has this repository at `ROBUSTNESS_EVALUATOR_WORKDIR` and the railway requirements,
-  readable by user 65534, and writes only to `/tmp` (the runner's temp dirs use `tempfile`).
+- `ROBUSTNESS_EVALUATOR_IMAGE` is the image of `evaluator/Dockerfile` of the same commit as the orchestrator's
+  checkout (the tag is the commit SHA, set from `git rev-parse HEAD`); its files are readable by user 65534 (the
+  checkout's files are world-readable), and the runner writes only to `/tmp` (`tempfile`).
+- The ghcr package `ai4realnet-railway-evaluator` is public, or the VM has a pull token; a new package may start
+  private, which is set by hand once.
 - The host's Docker daemon enforces `--network none`, `--read-only`, `--cap-drop ALL`, `no-new-privileges` and the
   limits; a container escape is out of scope.
 - Who can push images or set the orchestrator's environment is trusted (they choose the image that runs submissions).
@@ -153,7 +158,8 @@ Reused concepts:
 | Run untrusted code isolated | `docker run` with `SUDO`, as the other railway KPIs | A Kubernetes job or a sandbox library |
 | Evaluate in the container | `MultiAttackerRobustnessTestRunner` with `EVALUATE_IN_PROCESS = True` | A second evaluator implementation |
 | Decide in-process trust | #86's `ROBUSTNESS_TRUSTED_SUBMISSION_DATA_URL_REGEX` and `_is_docker_url` | A second trust setting |
-| Evaluator image | The orchestrator's own image (README suggestion) | A new image and publish workflow |
+| Evaluator image | flatland-rl's published image `v4.3.0-py3.12` as the base (flatland-rl and its compiled dependencies); `checks.yaml`'s ghcr login and build actions | The orchestrator's image (none on the VM, which runs from a git clone; the integration image has Docker and passwordless sudo); a `python:3.13-slim` base (flatland-rl 4.3.0 and `crowdai_api` are source-only, so it needs a compiler) |
+| Same code in orchestrator and container | The commit SHA as the image tag | A version tag or `latest`, which could drift from the checkout |
 
 Not new on purpose: the task payload, `KPI_MAPPING`, the FAB results format, #86's setting.
 
@@ -166,7 +172,7 @@ No screenshots: nothing visible changes.
 | ID | Requirement | Test or check | Result | Screenshots |
 |---|---|---|---|---|
 | REQ-1 | Not loaded in the orchestrator | `test_init_does_not_load_the_submission` (a hostile pickle) | ✅ | - |
-| REQ-2 | Isolated container | `test_docker_args_isolate_the_container`; `test_submission_in_the_container_reaches_nothing` (needs Docker) | ✅ flags; 💡 `test_evaluator_image_evaluates_a_submission` (integration, the orchestrator's image) runs only in CI: no Docker in the sandbox (F-4, 15ef111) | - |
+| REQ-2 | Isolated container | `test_docker_args_isolate_the_container`; `test_submission_in_the_container_reaches_nothing` (needs Docker) | ✅ flags; 💡 `test_evaluator_image_evaluates_a_submission` (integration, the image of `evaluator/Dockerfile`, S-9) runs only in CI: no Docker in the sandbox (F-4, 15ef111) | - |
 | REQ-3 | Only KPI values back | `test_invalid_evaluator_output_is_rejected`, `test_only_kpi_metrics_are_kept`, `test_docker_run_*` | ✅ | - |
 | REQ-4 | Values not chosen by the submission | Forging pickle against `robustness_eval` (2026-12-18, local) | ❌ accepted (F-1) | - |
 | REQ-5 | In-process for trusted runs | `test_robustness_resilience_kpi_069_077.py` with `EVALUATE_IN_PROCESS = True`; the local script | ✅ | - |
@@ -243,7 +249,13 @@ sequenceDiagram
 
 *Where the components run and how they are delivered.*
 
-- The orchestrator needs `ROBUSTNESS_EVALUATOR_IMAGE` (e.g. its own image) and the Docker socket it already has.
+- `.github/workflows/robustness-evaluator-image.yaml` builds `evaluator/Dockerfile` for every commit on `main` (and by
+  hand for another branch) and pushes `ghcr.io/flatland-association/ai4realnet-railway-evaluator:<commit SHA>`,
+  `linux/amd64` (S-8).
+- The orchestrator needs `ROBUSTNESS_EVALUATOR_IMAGE` and the Docker socket it already has. On the VM (a git clone):
+  `ROBUSTNESS_EVALUATOR_IMAGE=ghcr.io/flatland-association/ai4realnet-railway-evaluator:$(git rev-parse HEAD)`, pulled
+  before the worker starts, else built locally under the same name (README, "Run orchestrator"; S-7). A restart
+  after a pull of the clone needs the new tag, so the README sets it from the checkout each time.
 - Optional: `ROBUSTNESS_EVALUATOR_WORKDIR`, `_TIMEOUT`, `_MEMORY`, `_CPUS`, `_TMPFS_SIZE`, `ROBUSTNESS_MAX_SUBMISSION_BYTES`;
   `ROBUSTNESS_EVALUATE_IN_PROCESS` with #86's `ROBUSTNESS_TRUSTED_SUBMISSION_DATA_URL_REGEX` for trusted-only
   deployments.
@@ -261,14 +273,15 @@ Compared with `main` 80df02f. What is reused, and what is not new on purpose, is
 | ID | New | Defined in |
 |---|---|---|
 | PAT-1 | A test runner runs its whole evaluation in a container and reads the result as JSON from stdout. | §4.3 |
+| PAT-2 | This repository publishes an image, tagged with the commit SHA, which a deployment picks by its checkout's SHA. | §7 |
 
 ### 8.2 Breaking changes
 
 *What breaks for whom, and the migration path.*
 
 - **Deployments of the railway orchestrator:** without `ROBUSTNESS_EVALUATOR_IMAGE` the robustness/resilience KPIs
-  fail ("ROBUSTNESS_EVALUATOR_IMAGE is not set …"). Migration: set it before deploying #88, or set
-  `ROBUSTNESS_EVALUATE_IN_PROCESS=true` to keep `main`'s trusted-only behaviour. Documented in the README.
+  fail ("ROBUSTNESS_EVALUATOR_IMAGE is not set …"). Migration: set it to the published image of the
+  deployed commit (§7) before deploying #88, or set `ROBUSTNESS_EVALUATE_IN_PROCESS=true` to keep `main`'s trusted-only behaviour. Documented in the README.
 - **Submissions over 512 MiB** fail in container mode ("The submission is larger than …"); before, they were
   downloaded whatever their size. Migration: raise `ROBUSTNESS_MAX_SUBMISSION_BYTES` together with
   `ROBUSTNESS_EVALUATOR_TMPFS_SIZE`.
@@ -309,6 +322,7 @@ README that values of untrusted submissions are not verified.
 |---|---|---|---|
 | 2026-12-17 | ✅ Option 1 of #83: one container per evaluation (CleverManu). | Keeps the existing runner and attackers (C-1). | The submission still runs next to the metrics (F-1, Q-1). |
 | 2026-12-18 | ✅ #88 closes #83; the self-reported KPI values get their own issue (Q-1 a, chenkins). | #83's main problem, the orchestrator's environment, is solved; the forging needs its own design (option 2). | Follow-up issue #90 for F-1; a README sentence that values of untrusted submitters are not verified; S-4 removes the #83 comments. |
+| 2026-12-18 | ✅ An evaluator image of its own, built by GitHub Actions for every commit on `main`, tagged with the commit SHA (chenkins). | On the VM the orchestrator runs from a git clone, so there is no orchestrator image to reuse; the tag ties the image to the checkout. | S-7–S-9; a commit without an image is built locally under the same name; the ghcr package's visibility is set by hand once. |
 | 2026-12-18 | ✅ The plan and the fixes of F-2–F-5 go on #88's branch (Q-2 a, chenkins). | Keeps the findings next to the code they fix, in one PR. | CleverManu reviews them in #88. |
 | 2026-12-18 | ✅ Stack #88 on #86; in-process mode keeps #86's trust check, the container trusts its own file (chenkins, 74126d1). | #86 merged first as the stopgap. | #86 says `Relates to #83`; #86 and #89 merged on 2026-12-18. |
 
@@ -360,6 +374,9 @@ GitHub rebased the branch onto `main` 80df02f on 2026-12-18 (2281917 → 5af818b
 | ✅ S-4 | F-3 | Drop "#83" from code comments. | docs | low | docs(railway): describe the evaluator container without the issue number. | 21587f2 | S-1 | - |
 | ✅ S-5 | F-4 | An integration test runs `robustness_eval` in the orchestrator's image (built by flatland-benchmarks' docker compose) with every isolation flag. | test-coverage | medium | test(railway): run the evaluator entry point in the orchestrator image in CI. | 15ef111 | S-1 | - |
 | ✅ S-6 | F-5 | `ROBUSTNESS_MAX_SUBMISSION_BYTES` (512 MiB) for the download, `MAX_LOG_BYTES` (10 MiB) for the logged stderr; tests; README row. | robustness | low | fix(railway): bound the robustness submission size and the evaluator's log output. | 08d0cb8 | S-1 | - |
+| ✅ S-7 | - | `evaluator/Dockerfile` on flatland-rl's `v4.3.0-py3.12` image, without Docker or sudo, as user 65534; the READMEs name it and show how to pull or build it on the VM. | build | high | feat(railway): add an image for the robustness evaluator container. | def486e | S-6 | - |
+| ✅ S-8 | - | A workflow that pushes the image as `:<commit SHA>` for every commit on `main`, and by hand. | ci | high | ci(railway): publish the robustness evaluator image for every commit on main. | e387528 | S-7 | - |
+| ✅ S-9 | F-4 | The image test runs against the image of `evaluator/Dockerfile`, built from the checkout, instead of the compose-built orchestrator image. | test-coverage | medium | test(railway): run the evaluator image built from this repository in CI. | 03e02c4 | S-7 | - |
 
 ## 12. Change inventory
 
@@ -372,8 +389,11 @@ GitHub rebased the branch onto `main` 80df02f on 2026-12-18 (2281917 → 5af818b
 | File | Adds |
 |---|---|
 | `ai4realnet_orchestrators/railway/robustness_eval.py` | `evaluate`, `main`: the container's entry point. |
-| `ai4realnet_orchestrators/railway/test_robustness_evaluator_container.py` | Tests of the container path, the docker arguments, the output parsing and a Docker sandbox probe; the size and log limits (S-6); the evaluator image end to end (S-5, `integration`). |
+| `ai4realnet_orchestrators/railway/test_robustness_evaluator_container.py` | Tests of the container path, the docker arguments, the output parsing and a Docker sandbox probe; the size and log limits (S-6); the evaluator image end to end (S-5, `integration`; built from `evaluator/Dockerfile` since S-9). |
 | `docs/plans/robustness-evaluator-container.md` | This plan. |
+| `ai4realnet_orchestrators/railway/evaluator/Dockerfile` | The evaluator image (S-7). |
+| `ai4realnet_orchestrators/railway/evaluator/Dockerfile.dockerignore` | Keeps `.git`, `.venv`, caches and a nested `flatland-benchmarks/` out of its build context (S-7). |
+| `.github/workflows/robustness-evaluator-image.yaml` | Publishes the image per commit on `main` (S-8). |
 
 ### 12.2 Modified files
 
@@ -384,7 +404,7 @@ GitHub rebased the branch onto `main` 80df02f on 2026-12-18 (2281917 → 5af818b
 | `ai4realnet_orchestrators/railway/test_runner_robustness_resilience_kpi_069_077.py` | `ROBUSTNESS_EVALUATOR_*` settings, `EVALUATE_IN_PROCESS`, `_fetch_submission`, `_evaluator_docker_args`, `_run_in_container`, `_docker_run`, `_kill_container`, `_parse_evaluator_result`; `init`/`run_scenario` branch on the mode; `ROBUSTNESS_MAX_SUBMISSION_BYTES`, `MAX_LOG_BYTES` (S-6). |
 | `ai4realnet_orchestrators/railway/test_robustness_resilience_kpi_069_077.py` | The runner fixture evaluates in-process. |
 | `ai4realnet_orchestrators/railway/run_local_robustness_resilience_kpi_069_077.py` | Sets `EVALUATE_IN_PROCESS`. |
-| `README.md`, `ai4realnet_orchestrators/railway/README_robustness_resilience_kpi_069_077.md` | The new settings; "Not covered"; the trusted-URL row applies only in-process (S-3); `ROBUSTNESS_MAX_SUBMISSION_BYTES` (S-6). |
+| `README.md`, `ai4realnet_orchestrators/railway/README_robustness_resilience_kpi_069_077.md` | The new settings; "Not covered"; the trusted-URL row applies only in-process (S-3); `ROBUSTNESS_MAX_SUBMISSION_BYTES` (S-6); the evaluator image and how to set it on the VM (S-7). |
 
 Unchanged on purpose: `Orchestrator`, the attackers and metrics, `KPI_MAPPING`, the task payload, #86's setting and
 check.
