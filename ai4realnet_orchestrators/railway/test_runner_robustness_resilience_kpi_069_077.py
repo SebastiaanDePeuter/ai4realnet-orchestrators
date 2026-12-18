@@ -139,6 +139,11 @@ SUDO = os.environ.get("SUDO", "true").lower() == "true"
 
 # The evaluator's stdout carries only the result; anything larger is not one.
 MAX_RESULT_BYTES = 1 << 20
+# Largest submission the orchestrator downloads for the evaluator container; it is held in memory and
+# written to the container's tmpfs /tmp (ROBUSTNESS_EVALUATOR_TMPFS_SIZE).
+ROBUSTNESS_MAX_SUBMISSION_BYTES = int(os.environ.get("ROBUSTNESS_MAX_SUBMISSION_BYTES", str(512 << 20)))
+# The evaluator's stderr written to the orchestrator's log; the rest is read and dropped.
+MAX_LOG_BYTES = 10 << 20
 
 # ============================================================================
 # KPI ID Mapping
@@ -920,14 +925,27 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _fetch_submission(url: str) -> bytes:
-        """The submission's bytes, from a local path or a URL. Not loaded."""
+    def _fetch_submission(url: str, max_bytes: int = None) -> bytes:
+        """The submission's bytes, from a local path or a URL, at most `max_bytes`. Not loaded."""
+        max_bytes = ROBUSTNESS_MAX_SUBMISSION_BYTES if max_bytes is None else max_bytes
+        too_large = ValueError(
+            f"The submission is larger than {max_bytes} bytes (ROBUSTNESS_MAX_SUBMISSION_BYTES)."
+        )
         if os.path.exists(url):
+            if os.path.getsize(url) > max_bytes:
+                raise too_large
             with open(url, "rb") as f:
                 return f.read()
-        response = requests.get(url, timeout=300)
-        response.raise_for_status()
-        return response.content
+        with requests.get(url, timeout=300, stream=True) as response:
+            response.raise_for_status()
+            if int(response.headers.get("Content-Length") or 0) > max_bytes:
+                raise too_large
+            data = bytearray()
+            for chunk in response.iter_content(chunk_size=1 << 20):
+                data += chunk
+                if len(data) > max_bytes:
+                    raise too_large
+        return bytes(data)
 
     @staticmethod
     def _docker():
@@ -992,8 +1010,16 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
             out["data"] = proc.stdout.read(MAX_RESULT_BYTES + 1)
 
         def _log_stderr():
-            for line in proc.stderr:
-                logger.info("[%s] %s", container_name, line.decode("utf-8", "replace").rstrip())
+            logged = 0
+            # at most 64 KiB per read, so a line without an end can't fill the memory either
+            for line in iter(lambda: proc.stderr.readline(1 << 16), b""):
+                if logged <= MAX_LOG_BYTES:
+                    logged += len(line)
+                    if logged > MAX_LOG_BYTES:
+                        logger.warning("[%s] more than %d bytes of log, the rest is dropped", container_name, MAX_LOG_BYTES)
+                    else:
+                        logger.info("[%s] %s", container_name, line.decode("utf-8", "replace").rstrip())
+                # read on even when dropped, so the container never blocks on a full pipe
 
         def _write_stdin():
             try:

@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import requests
 from mockito import when, unstub
 
 from ai4realnet_orchestrators.railway import test_runner_robustness_resilience_kpi_069_077 as robustness
@@ -197,6 +198,90 @@ def test_docker_run_kills_the_container_on_too_much_output(runner):
     assert killed == ["c"]
 
 
+def test_docker_run_reads_a_log_line_without_end_in_pieces(runner, monkeypatch, caplog):
+    monkeypatch.setattr(robustness, "MAX_LOG_BYTES", 1 << 17)
+    script = "head -c 300000 /dev/zero >&2; echo done"  # 300 kB without a newline
+
+    with caplog.at_level("INFO", logger=robustness.logger.name):
+        assert runner._docker_run(["sh", "-c", script], b"", "c", timeout=30) == b"done\n"
+
+    logged = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[c]")]
+    assert max(len(m) for m in logged) <= len("[c] ") + (1 << 16)
+    assert logged[-1] == f"[c] more than {1 << 17} bytes of log, the rest is dropped"
+
+
+def test_docker_run_drops_the_log_beyond_its_limit(runner, monkeypatch, caplog):
+    monkeypatch.setattr(robustness, "MAX_LOG_BYTES", 100)
+    script = "for i in $(seq 1 1000); do echo line-$i >&2; done; echo done"
+
+    with caplog.at_level("INFO", logger=robustness.logger.name):
+        assert runner._docker_run(["sh", "-c", script], b"", "c", timeout=30) == b"done\n"
+
+    logged = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[c]")]
+    assert "[c] line-1" in logged
+    assert "[c] line-1000" not in logged
+    assert logged[-1] == "[c] more than 100 bytes of log, the rest is dropped"
+
+
+class _Download:
+    """A streamed requests response."""
+
+    def __init__(self, chunks, headers=None):
+        self.chunks = chunks
+        self.headers = headers or {}
+        self.read = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def raise_for_status(self):
+        pass
+
+    def iter_content(self, chunk_size):
+        for chunk in self.chunks:
+            self.read += 1
+            yield chunk
+
+
+URL = "https://example.org/agent.pkl"
+
+
+def test_fetch_submission_downloads_up_to_the_limit():
+    when(requests).get(URL, timeout=300, stream=True).thenReturn(_Download([b"ab", b"cd"]))
+
+    assert MultiAttackerRobustnessTestRunner._fetch_submission(URL, max_bytes=4) == b"abcd"
+
+
+def test_fetch_submission_stops_a_download_beyond_the_limit():
+    download = _Download([b"ab", b"cd", b"ef", b"gh"])
+    when(requests).get(URL, timeout=300, stream=True).thenReturn(download)
+
+    with pytest.raises(ValueError, match="larger than 5 bytes"):
+        MultiAttackerRobustnessTestRunner._fetch_submission(URL, max_bytes=5)
+    assert download.read == 3
+
+
+def test_fetch_submission_refuses_a_too_large_content_length():
+    download = _Download([b"ab"], headers={"Content-Length": "6"})
+    when(requests).get(URL, timeout=300, stream=True).thenReturn(download)
+
+    with pytest.raises(ValueError, match="larger than 5 bytes"):
+        MultiAttackerRobustnessTestRunner._fetch_submission(URL, max_bytes=5)
+    assert download.read == 0
+
+
+def test_fetch_submission_refuses_a_too_large_local_file(tmp_path):
+    path = tmp_path / "agent.pkl"
+    path.write_bytes(b"x" * 6)
+
+    assert MultiAttackerRobustnessTestRunner._fetch_submission(str(path), max_bytes=6) == b"x" * 6
+    with pytest.raises(ValueError, match="larger than 5 bytes"):
+        MultiAttackerRobustnessTestRunner._fetch_submission(str(path), max_bytes=5)
+
+
 def test_entry_point_writes_only_the_metrics_to_stdout():
     """robustness_eval as the container runs it, one episode, with a submission that prints."""
     submission = pickle.dumps(NoisyForwardPolicy())
@@ -276,6 +361,7 @@ def test_submission_in_the_container_reaches_nothing(runner, monkeypatch):
         "cap_eff": 0,
         "no_new_privs": "1",
     }
+
 
 # --- The real evaluator image: needs Docker and flatland-benchmarks ----------------------
 
