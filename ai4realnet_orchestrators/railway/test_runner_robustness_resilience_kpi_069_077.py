@@ -1152,6 +1152,14 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
         with zipfile.ZipFile(temp_zip, 'r') as zip_ref:
             zip_ref.extractall(temp_dir)
 
+        # A submission may ship the code its pickled defender needs (for example its own
+        # agent/ and robustness/ packages). Put the extracted directory on sys.path so
+        # those modules import during unpickling; without it the load fails with
+        # ModuleNotFoundError. The entry stays on the path because the modules are used
+        # for the whole episode, not only while unpickling.
+        if temp_dir not in sys.path:
+            sys.path.insert(0, temp_dir)
+
         if cleanup_zip:
             os.remove(temp_zip)
 
