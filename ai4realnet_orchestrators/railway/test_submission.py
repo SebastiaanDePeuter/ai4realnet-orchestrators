@@ -13,17 +13,13 @@ from fab_clientlib import DefaultApi, ApiClient, Configuration, SubmissionsPostR
 
 @pytest.mark.skip(reason="run manually")
 def test_get_submissions():
-  fab, auth_headers = _get_fab()
+  fab, _ = _get_fab()
   test_runner = _get_test_runner()
 
-  benchmark_id = test_runner.benchmark_id
-  submissions = fab.submissions_get(
-    benchmark_ids=[benchmark_id],
-    # submitted_by="service-account-ai4realnet-client-credentials"
-    submitted_by="9d63bdc9-8438-49e2-afc4-53d4de1bfcee",
-    _headers=auth_headers,
-  )
-  _pretty_print(submissions)
+  # the submissions of the client's own service account (GET /submissions lists only published ones, of everyone)
+  for submission in fab.submissions_own_get().body:
+    if submission.benchmark_id == UUID(test_runner.benchmark_id):
+      _pretty_print(submission)
 
 
 @pytest.mark.skip(reason="run manually")
@@ -99,8 +95,8 @@ def _get_test_runner(label: str = "KPI-PF-026"):
 def _get_fab() -> Tuple[DefaultApi, Dict[str, str]]:
   """
   A FAB client, and its token as headers for the GETs that need it passed explicitly: fab-clientlib <= 0.21.0 sends no
-  token on the submissions and results GETs, and the backend returns an unpublished submission's results, and a
-  submitter's data, only to the submitter and admins.
+  token on the results GETs, and the backend returns an unpublished submission's results only to its submitter and
+  admins.
   """
   FAB_API_URL = os.environ.get("FAB_API_URL", "https://ai4realnet-int.flatland.cloud:8000")
   CLIENT_ID = os.environ.get("CLIENT_ID", 'ai4realnet-client-credentials')
