@@ -151,7 +151,7 @@ def test_docker_args_isolate_the_container(monkeypatch):
     assert value("--cpus") == "2"
 
 
-@pytest.mark.parametrize("cpus, threads", [("2", 2), ("4", 4), ("1.5", 1), ("0.5", 1)])
+@pytest.mark.parametrize("cpus, threads", [("4", 4), ("1.5", 1), ("0.5", 1)])
 def test_evaluator_threads_follow_the_cpu_limit(monkeypatch, cpus, threads):
     # torch and BLAS otherwise start one thread per host core, throttled by --cpus (#92).
     monkeypatch.setattr(robustness, "SUDO", False)

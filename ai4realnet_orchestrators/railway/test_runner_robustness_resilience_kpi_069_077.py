@@ -975,13 +975,8 @@ class MultiAttackerRobustnessTestRunner(TestRunner):
             "-e", "PYTHONDONTWRITEBYTECODE=1",
             # As many compute threads as the CPU limit allows: torch and BLAS otherwise start one per host core,
             # which the --cpus quota throttles in almost every period (#92).
-            "-e", f"OMP_NUM_THREADS={cls._evaluator_threads()}",
+            "-e", f"OMP_NUM_THREADS={max(1, math.floor(float(ROBUSTNESS_EVALUATOR_CPUS)))}",
         ]
-
-    @staticmethod
-    def _evaluator_threads() -> int:
-        """Compute threads of the evaluator container: the whole part of `ROBUSTNESS_EVALUATOR_CPUS`, at least 1."""
-        return max(1, math.floor(float(ROBUSTNESS_EVALUATOR_CPUS)))
 
     def _run_in_container(self, scenario_id: str) -> Dict:
         """Run the whole evaluation in the evaluator container and return its metrics."""
