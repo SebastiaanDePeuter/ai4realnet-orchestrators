@@ -1,10 +1,13 @@
 # Confine the railway submission containers in ai4realnet-orchestrators
 
-> **Status:** plan of 2026-12-18, built the same day in `39b71bc`, rebased 2026-12-19 onto `main` `17dcb4b` as `e653bdf`
-> (#88, #84 and #85 merged; no conflict, all railway unit tests pass); S-5 and F-7 open (need Docker). Planned on
+> **Status:** plan of 2026-12-18, built the same day in `39b71bc`, rebased 2026-12-19 onto PR
+> [#93](https://github.com/flatland-association/ai4realnet-orchestrators/pull/93) (head `790e20c`, on `main` `17dcb4b`
+> with #88, #84 and #85) as `3c16042`; no conflict, all railway unit tests pass; S-5 and F-7 open (need Docker). Planned on
 > `main` `80df02f`, next to the then open PR
 > [#88](https://github.com/flatland-association/ai4realnet-orchestrators/pull/88) (merged 2026-12-18). Branch
-> `railway-submission-isolation` (local only, not pushed: security-relevant); no issue or PR yet (Q-1). From the infrastructure session's review (flatland-infrastructure-infomaniak, plan 03 S-30 (1)).
+> `railway-submission-isolation`, PR [#94](https://github.com/flatland-association/ai4realnet-orchestrators/pull/94)
+> (stacked on #93); issue [#95](https://github.com/flatland-association/ai4realnet-orchestrators/issues/95). From an
+> architecture review of 2026-12-17.
 > Open questions: §9.1.
 >
 > **Why:** the railway KPIs PF-026, DF-016, NF-045, RS-058 and AF-051 run the submitted Docker image with the whole
@@ -19,24 +22,20 @@
 
 *The issue's text and the numbered requirements the rest of the plan refers to.*
 
-No issue yet (Q-1). The source is the review's draft A, "Railway KPIs: the submission's container produces the
-scored trajectory and can reach every submission's data and the scenarios"
-(`/Users/che/workspaces/flatland-infrastructure-2/flatland-infrastructure-infomaniak/docs/plans/architecture-review-20261217/ai4realnet-orchestrators-review-20261217-A-railway-submission-container-isolation.md`;
-a copy readable from the sandbox: `/Users/che/workspaces/benchmarking/tmp/architecture-review-20261217/`). This plan
-builds its fix steps 2, 3 and 5; step 1 (a trusted simulator) is a follow-up (§1.4), step 4 is Q-5.
+Issue [#95](https://github.com/flatland-association/ai4realnet-orchestrators/issues/95), "railway: the submission's
+container sees every submission's data and the scenarios, with network and without limits", written after the plan
+from its requirements. A trusted simulator is a follow-up (§1.4); untrusted images are Q-5.
 
 Requirements:
 
 - **REQ-1** The submission's container gets only its own run folder of the data volume, at the same path inside as
-  today (so `--data-dir` stays). DF-016's submission run doesn't see `dla_baseline`. (draft A step 2, failure
-  scenarios 2 and 4)
-- **REQ-2** The scenarios volume is mounted read-only. (draft A step 2, failure scenario 4)
+  today (so `--data-dir` stays). DF-016's submission run doesn't see `dla_baseline`.
+- **REQ-2** The scenarios volume is mounted read-only.
 - **REQ-3** The container runs with `--network none`, a non-root user, `--cap-drop ALL`, `--read-only` plus a tmpfs
-  `/tmp`, `no-new-privileges` (kept), memory without extra swap, CPUs and a process limit. (draft A step 3)
+  `/tmp`, `no-new-privileges` (kept), memory without extra swap, CPUs and a process limit.
 - **REQ-4** A container that runs longer than its wall-clock timeout is killed, and the task fails with a message
-  that names the timeout. (draft A step 3, failure scenario 5; draft B F2)
-- **REQ-5** The upload skips symlinks and every path whose `resolve()` leaves the scenario's output folder. (draft A step 5,
-  failure scenario 6)
+  that names the timeout.
+- **REQ-5** The upload skips symlinks and every path whose `resolve()` leaves the scenario's output folder.
 - **REQ-6** `OAUTHLIB_INSECURE_TRANSPORT=1` is no longer passed to the submission's container.
 - **REQ-7** The limits are settings with defaults, documented in `README.md`'s settings table.
 - **REQ-8** AF-051's own `exec` gets the same confinement and keeps its `--cpus` from `KPI_AF_051_CPUS`.
@@ -58,7 +57,7 @@ Requirements:
 | Role | Name | Expectations |
 |---|---|---|
 | Maintainer of ai4realnet-orchestrators | the user | Decided Q-1 to Q-7; reviews the PR. |
-| Operator of the ai4realnet VM | infrastructure plan 03 S-30 (2) | Pins the release, sets the settings, rolls out int then prod; needs Docker ≥ 26 (Q-3). |
+| Operator of the ai4realnet deployment | operations | Pins the release, sets the settings, rolls out; needs Docker ≥ 26 where named volumes are used (Q-3). |
 | Submitters of railway images | leaderboard teams | Their images keep working, or the README says what they must change (Q-7). |
 
 ### 1.4 Follow-ups (not in this PR)
@@ -67,13 +66,13 @@ Requirements:
 
 | Follow-up | Why not in this PR | From | Findings | Issue |
 |---|---|---|---|---|
-| A trusted simulator: the submission only serves the policy (`act`), so it can't write its own trajectory. | A redesign of the submission interface (option 2 in #83). | draft A step 1, §2.1 | - | - |
+| A trusted simulator: the submission only serves the policy (`act`), so it can't write its own trajectory. | A redesign of the submission interface (option 2 in #83). | §2.1 | - | - |
 | An allow-list of trusted submission images, reusing #86's regex helpers. | Q-5 chose the README note for now. | Q-5 | - | - |
 | One shared container helper for #88's evaluator and these runs. | Keeps this PR independent of #88's code; #88 is on `main` since 2026-12-18, so the helper can follow. | Q-2 | - | - |
-| Bound the logged output of the submission's container. | `exec_with_logging` buffers all of it; #88 bounds its own. | draft B, §2.1 | - | - |
+| Bound the logged output of the submission's container. | `exec_with_logging` buffers all of it; #88 bounds its own. | §2.1 | - | - |
 | Tell submitters about the container's constraints in the starter kit. | Another repo (`flatland-benchmarks-f3-starterkit`). | Q-7 | - | - |
 | RS-058 reads its trajectory from `DATA_VOLUME` instead of `DATA_VOLUME_MOUNTPATH`. | A separate bug, on the orchestrator's side. | §3 | - | [#79](https://github.com/flatland-association/ai4realnet-orchestrators/issues/79) |
-| Pin and roll out on the VM. | flatland-infrastructure-infomaniak, plan 03 S-30 (2), as S-31 (int with the calibration, then prod). | - | - | - |
+| Pin and roll out with the new settings. | Operations, outside this repo. | - | - | - |
 
 ## 2. Constraints
 
@@ -82,19 +81,19 @@ Requirements:
 | ID | Constraint | Kind | Explanation |
 |---|---|---|---|
 | C-1 | The local clone is flatland-benchmarks' nested `evaluation/ai4realnet_orchestrators`. | Organisational | It was on `42d442a` (not fetched) and holds local-only files (`ops/`, `run_local2.py`, …): rebase the branch on the fetched `main`, don't clean the clone. |
-| C-2 | `DATA_VOLUME` and `SCENARIOS_VOLUME` are named Docker volumes or host directories. | Technical | flatland-benchmarks' `docker-compose.yml` (and so the integration test) sets named volumes (`${COMPOSE_PROJECT_NAME}_orchestrator-data`); the ai4realnet VM sets host directories. A subfolder of a named volume can't be mounted with `-v <volume>/<subdir>`. |
-| C-3 | The worker starts the submission's containers with the `docker` CLI, with `sudo` unless `SUDO=false`. | Technical | On the VM the worker runs on the host, with rootless Docker and `SUDO=false`; in docker compose and the integration test it runs in a container with the host's Docker socket and `SUDO=true`. All `docker` calls keep the `SUDO` prefix. |
+| C-2 | `DATA_VOLUME` and `SCENARIOS_VOLUME` are named Docker volumes or host directories. | Technical | flatland-benchmarks' `docker-compose.yml` (and so the integration test) sets named volumes (`${COMPOSE_PROJECT_NAME}_orchestrator-data`); a deployment can set host directories. A subfolder of a named volume can't be mounted with `-v <volume>/<subdir>`. |
+| C-3 | The worker starts the submission's containers with the `docker` CLI, with `sudo` unless `SUDO=false`. | Technical | A worker on a host can run with rootless Docker and `SUDO=false`; in docker compose and the integration test it runs in a container with the host's Docker socket and `SUDO=true`. All `docker` calls keep the `SUDO` prefix. |
 | C-4 | The railway integration test (`-m integration`, flatland-benchmarks' compose stack) and `pytest -s -m "not integration" ai4realnet_orchestrators/railway` stay green. | Conventions | CI on `ubuntu-22.04` runners. |
 | C-5 | Unit tests use `mockito`, not `unittest.mock`. | Conventions | ai4realnet-orchestrators' `CLAUDE.md`. |
 | C-6 | No Docker in the sandbox. | Technical | Tests that start containers run in CI or on the user's host. |
-| C-7 | Public PR (Q-1). | Organisational | Public texts (issue, PR, commits) describe the hardening, not an exploit recipe, and name no infrastructure (VM, paths, addresses). |
+| C-7 | Public PR (Q-1). | Organisational | Public texts (issue, PR, commits) describe the hardening, not an exploit recipe, and name no infrastructure (hosts, paths, addresses). |
 
 ### 2.1 Limitations
 
 *What the built code gets wrong or ignores, each with the TODO or issue that tracks it.*
 
-- The submission still writes the trajectory it is scored on, so it can choose its punctuality and success rate
-  (draft A failure scenario 1), and AF-051's start-up runs can sleep (failure scenario 3). Follow-up "trusted
+- The submission still writes the trajectory it is scored on, so it can choose its punctuality and success rate,
+  and AF-051's start-up runs can sleep. Follow-up "trusted
   simulator"; until then Q-5.
 - The submission sees all scenarios, read-only. They are the public `Test_XX/Level_Y.pkl` files.
 - `exec_with_logging` keeps the container's whole output in memory. Follow-up "bound the logged output".
@@ -108,8 +107,8 @@ The code keeps the same list as a comment at the settings in `abstract_test_runn
 Not checked in code; they hold by construction of the deployment and of FAB's task payload.
 
 - Docker Engine ≥ 26.0 (API 1.45, `volume-subpath`) wherever `DATA_VOLUME` is a named volume (CI's integration
-  test, docker compose). The VM uses host directories and runs 29.10.1 anyway (reported 2026-12-18).
-- The VM runs rootless Docker with `SUDO=false` (reported 2026-12-18). Its limits apply only with cgroup v2 and
+  test, docker compose).
+- Where the worker runs rootless Docker with `SUDO=false`, the limits apply only with cgroup v2 and
   the systemd cgroup driver, else Docker ignores them silently; `--cpus` (also KPI-AF-051's) needs the `cpu`
   controller delegated ([rootless tips](https://docs.docker.com/engine/security/rootless/tips/)). Checked at rollout
   with `docker info` and the user slice's `cgroup.controllers`, not in code.
@@ -372,8 +371,8 @@ Notation: [sequence diagram in Mermaid](https://mermaid.js.org/syntax/sequenceDi
 
 - New settings of the railway orchestrator: `RAILWAY_SUBMISSION_MEMORY`, `RAILWAY_SUBMISSION_CPUS`,
   `RAILWAY_SUBMISSION_TIMEOUT`, `RAILWAY_SUBMISSION_TMPFS_SIZE` (defaults Q-4).
-- The host's Docker Engine must be ≥ 26.0 (Q-3); CI's `ubuntu-22.04` runners and the VM are checked in S-1.
-- Rollout: follow-up in flatland-infrastructure-infomaniak (§1.4).
+- The host's Docker Engine must be ≥ 26.0 (Q-3); CI's `ubuntu-22.04` runners are checked in S-1.
+- Rollout: follow-up (§1.4).
 
 ## 8. Crosscutting concepts
 
@@ -399,7 +398,7 @@ None for callers of the Python code: `exec_with_logging` gets an optional argume
 
 For deployments and submitters:
 - **Docker Engine < 26** with a named `DATA_VOLUME`: `--mount …,volume-subpath=` fails. Migration: upgrade, or use a
-  host directory (Q-3). The VM uses host directories.
+  host directory (Q-3).
 - **Submission images** that need network, root, or write outside `--data-dir` and `/tmp` fail. Migration: the
   compatibility check (§4.2) before the defaults are fixed; the README says what images must do (S-6, Q-7).
 - **Runs longer than `RAILWAY_SUBMISSION_TIMEOUT`** or larger than `RAILWAY_SUBMISSION_MEMORY` now fail. Migration:
@@ -427,18 +426,18 @@ PR on #88 (couples the reviews), waiting for #88.
 reads its source: an absolute `DATA_VOLUME` is a host directory, mounted as
 `--mount type=bind,src=<DATA_VOLUME>/<subdir>,…` (any Docker); a volume name gets
 `--mount type=volume,src=<DATA_VOLUME>,…,volume-subpath=<subdir>` (Docker Engine ≥ 26.0). The scenarios likewise,
-`readonly`. First decided as `volume-subpath` only, on the premise that `DATA_VOLUME` is always a named volume; the
-VM uses host directories (reported 2026-12-18), docker compose and the integration test named volumes. Not taken: a
+`readonly`. First decided as `volume-subpath` only, on the premise that `DATA_VOLUME` is always a named volume; a
+deployment can use host directories, docker compose and the integration test use named volumes. Not taken: a
 fresh volume per run copied back by `alpine` (more steps).
 
 ✅ ~~**(Q-4) Which defaults?**~~ **Decided 2026-12-18:** the values are the operator's, set per deployment at rollout;
 the code ships generous defaults so an unset deployment is still bounded, and the README documents the settings:
-`RAILWAY_SUBMISSION_MEMORY` `6g` (production peak 4.4 GiB; #88's `4g` is too low here), `RAILWAY_SUBMISSION_TIMEOUT`
+`RAILWAY_SUBMISSION_MEMORY` `6g` (above the measured peak of the leaderboard's submissions; #88's `4g` is too low here), `RAILWAY_SUBMISSION_TIMEOUT`
 `14400` (4 h; longest scenario 2 h 25 min), `RAILWAY_SUBMISSION_CPUS` `4` (as `KPI_AF_051_CPUS`),
 `RAILWAY_SUBMISSION_TMPFS_SIZE` `1g`; user `65534:65534` and `--pids-limit 512` constants, as in #88. Not taken:
 unset means no limit (a forgotten setting leaves the run unbounded).
 
-✅ ~~**(Q-5) Untrusted images until the trusted simulator (draft A step 4)?**~~ **Decided 2026-12-18:** a README note
+✅ ~~**(Q-5) Untrusted images until the trusted simulator?**~~ **Decided 2026-12-18:** a README note
 that railway submission images must come from trusted submitters; an image allow-list with #86's helpers is a
 follow-up.
 
@@ -459,11 +458,11 @@ finds a leaderboard image that needs more.
 
 | Date | Decision | Why | Consequences |
 |---|---|---|---|
-| 2026-12-18 | ✅ Draft A step 1 (trusted simulator) is out of scope. | A redesign of the submission interface; steps 2, 3 and 5 are small and independent of it. | Follow-up; §2.1 keeps failure scenarios 1 and 3. |
+| 2026-12-18 | ✅ The trusted simulator is out of scope. | A redesign of the submission interface; the confinement is small and independent of it. | Follow-up; §2.1 keeps its limitations. |
 | 2026-12-18 | ✅ Q-1: a branch and a public PR, no advisory. | The user's choice. | C-7 still holds for the PR text. |
 | 2026-12-18 | ~~✅ Q-3: `volume-subpath`.~~ Replaced the same day (below). | One option, no copy step. | - |
 | 2026-12-18 | ✅ Q-2: copy #88's pattern, shared helper later. | Independent of #88; the shared part is an option list. | Follow-up "shared container helper". |
-| 2026-12-18 | ✅ Q-3 revisited: bind mount for a host directory, `volume-subpath` for a named volume. | The VM's `DATA_VOLUME` is a host directory, where `volume-subpath` doesn't apply. | Docker ≥ 26 only where named volumes are used (README). |
+| 2026-12-18 | ✅ Q-3 revisited: bind mount for a host directory, `volume-subpath` for a named volume. | A deployment's `DATA_VOLUME` can be a host directory, where `volume-subpath` doesn't apply. | Docker ≥ 26 only where named volumes are used (README). |
 | 2026-12-18 | ✅ Q-4: generous defaults in code, values set by the operator. | An unset deployment stays bounded; sizing is a rollout decision. | README documents the settings. |
 | 2026-12-18 | ✅ Q-5: README note on trusted submitters. | A stopgap until the trusted simulator; an allow-list would reject today's images. | Follow-up "allow-list". |
 | 2026-12-18 | ✅ Q-6: AF-051's first full run into `…/full`. | Every run sees only its own output. | AF-051's S3 paths change (§8.2); the symlink check stays as a second line of defence. |
@@ -479,16 +478,16 @@ No PR yet; branch `railway-submission-isolation`. Code review findings (F-1–F-
 
 | Fixed | ID | Source | Category | Severity | Finding | Commit message |
 |---|---|---|---|---|---|---|
-| ✅ | F-1 | code review | bug | high | `ai4realnet_orchestrators/fab_exec_utils.py:35-36`, `ai4realnet_orchestrators/railway/test_railway_submission_container.py:205`: with the default `SUDO=true`, `proc.kill()` kills only `sudo`; the `docker run` client it forked keeps the output pipe open, so the second `proc.communicate()` waits until the container ends by itself and `docker kill` is never reached: a hanging submission hangs the task. Reproduced: a 1 s timeout on `sh -c "sleep 20"` returned after 20 s. The test runs `sleep` directly, without a grandchild. Not hit with `SUDO=false` (the VM), hit with the default `SUDO=true` (the integration test). Fix: `exec_with_logging(…, on_timeout=…)` calls the caller's `docker kill` first, then kills the process and drains its output for at most `DRAIN_SECONDS`, logging it (also F-4); test with a pipe-holding grandchild. Fixed in e653bdf: `on_timeout` kills the container first, then the process; output drained for at most `DRAIN_SECONDS`; tests with a pipe-holding grandchild. | fix(railway): stop a timed-out submission's container also when docker runs under sudo. |
-| ✅ | F-2 | code review | security | medium | `ai4realnet_orchestrators/railway/abstract_test_runner_railway.py:132-133`: the symlink check uses `resolve()` without `strict=True`; if the run folder doesn't exist in the orchestrator's view (data volume not mounted at `DATA_VOLUME_MOUNTPATH`), it returns the path unchanged and the check passes silently. Fix: `resolve(strict=True)`, failing when the folder `mkdir -p` made is missing. Fixed in e653bdf: `resolve(strict=True)`, test `test_missing_run_folder_is_not_mounted`. | fix(railway): fail when the run folder to mount is missing in the orchestrator. |
-| ✅ | F-3 | code review | robustness | low | `ai4realnet_orchestrators/railway/abstract_test_runner_railway.py:30-33`, `README.md:207`: `RAILWAY_SUBMISSION_TIMEOUT=0` or negative kills every run at once; an empty value crashes the worker with a bare `ValueError` (`SNAPSHOT_INTERVAL` takes empty as default); empty `MEMORY`/`CPUS`/`TMPFS_SIZE` give `--memory ''`, rejected only at run time. Fix: parse like `parse_snapshot_interval` (empty = default, timeout > 0), document. Fixed in e653bdf: `parse_submission_timeout`, empty settings give their defaults, README. | fix(railway): treat empty submission container settings as their defaults and require a positive timeout. |
-| ✅ | F-4 | code review | robustness | low | `ai4realnet_orchestrators/fab_exec_utils.py:35-36`, `ai4realnet_orchestrators/railway/abstract_test_runner_railway.py:141`: on a timeout the container's output so far is dropped, so the operator can't see where the policy stalled. Fix: log what was read before re-raising (together with F-1). Fixed in e653bdf, with F-1: the drained output is logged. | fix(railway): log a timed-out container's output. |
-| ✅ | F-5 | code review | robustness | medium | `ai4realnet_orchestrators/railway/abstract_test_runner_railway.py:75`, `ai4realnet_orchestrators/railway/test_runner_kpi_af_051_railway.py:57`: when the container fails or times out, the closing `chmod -R a=rwx` is skipped, leaving files of uid 65534 in the output folder. With rootless Docker (the VM) they belong to a subordinate UID on the host, which the worker's user can't delete, so leftovers pile up on the data volume. Fix: the closing `chmod` in a `finally`. On `main` a failed run skipped it as well; the timeout and the non-root user make it worse. Fixed in e653bdf: the closing `chmod` in a `finally`, test for a failed and a killed run. | fix(railway): open a run's output folder to the orchestrator also after a failed run. |
-| ✅ | F-6 | code review | docs | low | `ai4realnet_orchestrators/railway/test_runner_kpi_af_051_railway.py:97`, `README.md:217`: AF-051's first full run moves on S3 from `…/<scenario>/` to `…/<scenario>/full/` (Q-6); only the plan says so. Fix: one README sentence on AF-051's run folders, and the commit body. Fixed in e653bdf: README lists every KPI's run folders. | docs(railway): describe KPI-AF-051's run folders. |
+| ✅ | F-1 | code review | bug | high | `ai4realnet_orchestrators/fab_exec_utils.py:35-36`, `ai4realnet_orchestrators/railway/test_railway_submission_container.py:205`: with the default `SUDO=true`, `proc.kill()` kills only `sudo`; the `docker run` client it forked keeps the output pipe open, so the second `proc.communicate()` waits until the container ends by itself and `docker kill` is never reached: a hanging submission hangs the task. Reproduced: a 1 s timeout on `sh -c "sleep 20"` returned after 20 s. The test runs `sleep` directly, without a grandchild. Not hit with `SUDO=false`, hit with the default `SUDO=true` (the integration test). Fix: `exec_with_logging(…, on_timeout=…)` calls the caller's `docker kill` first, then kills the process and drains its output for at most `DRAIN_SECONDS`, logging it (also F-4); test with a pipe-holding grandchild. Fixed in 3c16042: `on_timeout` kills the container first, then the process; output drained for at most `DRAIN_SECONDS`; tests with a pipe-holding grandchild. | fix(railway): stop a timed-out submission's container also when docker runs under sudo. |
+| ✅ | F-2 | code review | security | medium | `ai4realnet_orchestrators/railway/abstract_test_runner_railway.py:132-133`: the symlink check uses `resolve()` without `strict=True`; if the run folder doesn't exist in the orchestrator's view (data volume not mounted at `DATA_VOLUME_MOUNTPATH`), it returns the path unchanged and the check passes silently. Fix: `resolve(strict=True)`, failing when the folder `mkdir -p` made is missing. Fixed in 3c16042: `resolve(strict=True)`, test `test_missing_run_folder_is_not_mounted`. | fix(railway): fail when the run folder to mount is missing in the orchestrator. |
+| ✅ | F-3 | code review | robustness | low | `ai4realnet_orchestrators/railway/abstract_test_runner_railway.py:30-33`, `README.md:207`: `RAILWAY_SUBMISSION_TIMEOUT=0` or negative kills every run at once; an empty value crashes the worker with a bare `ValueError` (`SNAPSHOT_INTERVAL` takes empty as default); empty `MEMORY`/`CPUS`/`TMPFS_SIZE` give `--memory ''`, rejected only at run time. Fix: parse like `parse_snapshot_interval` (empty = default, timeout > 0), document. Fixed in 3c16042: `parse_submission_timeout`, empty settings give their defaults, README. | fix(railway): treat empty submission container settings as their defaults and require a positive timeout. |
+| ✅ | F-4 | code review | robustness | low | `ai4realnet_orchestrators/fab_exec_utils.py:35-36`, `ai4realnet_orchestrators/railway/abstract_test_runner_railway.py:141`: on a timeout the container's output so far is dropped, so the operator can't see where the policy stalled. Fix: log what was read before re-raising (together with F-1). Fixed in 3c16042, with F-1: the drained output is logged. | fix(railway): log a timed-out container's output. |
+| ✅ | F-5 | code review | robustness | medium | `ai4realnet_orchestrators/railway/abstract_test_runner_railway.py:75`, `ai4realnet_orchestrators/railway/test_runner_kpi_af_051_railway.py:57`: when the container fails or times out, the closing `chmod -R a=rwx` is skipped, leaving files of uid 65534 in the output folder. With rootless Docker they belong to a subordinate UID on the host, which the worker's user can't delete, so leftovers pile up on the data volume. Fix: the closing `chmod` in a `finally`. On `main` a failed run skipped it as well; the timeout and the non-root user make it worse. Fixed in 3c16042: the closing `chmod` in a `finally`, test for a failed and a killed run. | fix(railway): open a run's output folder to the orchestrator also after a failed run. |
+| ✅ | F-6 | code review | docs | low | `ai4realnet_orchestrators/railway/test_runner_kpi_af_051_railway.py:97`, `README.md:217`: AF-051's first full run moves on S3 from `…/<scenario>/` to `…/<scenario>/full/` (Q-6); only the plan says so. Fix: one README sentence on AF-051's run folders, and the commit body. Fixed in 3c16042: README lists every KPI's run folders. | docs(railway): describe KPI-AF-051's run folders. |
 |  | F-7 | code review | test-coverage | low | `ai4realnet_orchestrators/railway/abstract_test_runner_railway.py:121`, `ai4realnet_orchestrators/railway/test_runner_kpi_df_016_railway.py:55`: the DLA baseline image of DF-016 and thread-heavy policies run under user 65534, a read-only root and `--pids-limit 512` (threads count) untested; a baseline that needs root fails every DF-016 submission. Fix: the §4.2 compatibility run includes `DLA_DATA_URL`; the integration test covers the integration image. Open: needs Docker, on the user's host. | test(railway): run the DLA baseline image under the submission container's limits. |
-| ✅ | F-8 | code review | type-hints | low | `ai4realnet_orchestrators/railway/abstract_test_runner_railway.py:91,128`: `cpus: str = None` instead of `Optional[str]`. Fixed in e653bdf. | style(railway): type the optional CPU budget as Optional[str]. |
-| ✅ | F-9 | code review | design | low | `ai4realnet_orchestrators/railway/test_runner_kpi_af_051_railway.py:37-58`: AF-051's `exec` repeats the base `exec`'s `mkdir`, `chmod`, `pull`, `chmod` only to time the run. Fix: the base `exec` times `_run_submission_container` into `_last_simulation_time` and takes `cpus`; AF-051 drops its Docker branch. Fixed in e653bdf: the base `exec` times the container run and takes `submission_cpus`; AF-051 keeps only its in-process branch; test `test_af_051_times_only_the_container_run`. | refactor(railway): time the submission's run in the base runner instead of AF-051's copy of exec. |
-| ✅ | F-10 | code review | bug | low | `ai4realnet_orchestrators/fab_exec_utils.py:44-48`: if `Popen` fails (`sudo` or `docker` missing), the `except` reads unassigned `stdout`/`stderr` and raises `UnboundLocalError`, hiding the cause. On `main` it failed as well. Fix: `stdout = stderr = None` before the `try`. Fixed in e653bdf: `stdout = stderr = None` before the `try`, test `test_exec_with_logging_reports_a_command_that_cannot_start`. | fix(railway): report a command that cannot be started instead of an UnboundLocalError. |
+| ✅ | F-8 | code review | type-hints | low | `ai4realnet_orchestrators/railway/abstract_test_runner_railway.py:91,128`: `cpus: str = None` instead of `Optional[str]`. Fixed in 3c16042. | style(railway): type the optional CPU budget as Optional[str]. |
+| ✅ | F-9 | code review | design | low | `ai4realnet_orchestrators/railway/test_runner_kpi_af_051_railway.py:37-58`: AF-051's `exec` repeats the base `exec`'s `mkdir`, `chmod`, `pull`, `chmod` only to time the run. Fix: the base `exec` times `_run_submission_container` into `_last_simulation_time` and takes `cpus`; AF-051 drops its Docker branch. Fixed in 3c16042: the base `exec` times the container run and takes `submission_cpus`; AF-051 keeps only its in-process branch; test `test_af_051_times_only_the_container_run`. | refactor(railway): time the submission's run in the base runner instead of AF-051's copy of exec. |
+| ✅ | F-10 | code review | bug | low | `ai4realnet_orchestrators/fab_exec_utils.py:44-48`: if `Popen` fails (`sudo` or `docker` missing), the `except` reads unassigned `stdout`/`stderr` and raises `UnboundLocalError`, hiding the cause. On `main` it failed as well. Fix: `stdout = stderr = None` before the `try`. Fixed in 3c16042: `stdout = stderr = None` before the `try`, test `test_exec_with_logging_reports_a_command_that_cannot_start`. | fix(railway): report a command that cannot be started instead of an UnboundLocalError. |
 
 ## 10. Glossary
 
@@ -504,7 +503,6 @@ No PR yet; branch `railway-submission-isolation`. Code review findings (F-1–F-
   environments.
 - **Submission container**: the container started from the submitted image (`submission_data_url`), running
   `flatland-trajectory-generate-from-policy`. Not #88's evaluator container, which runs this repo's own image.
-- **Draft A, draft B**: findings of the 2026-12-17 architecture review of ai4realnet-orchestrators (§1.1).
 
 ## 11. Execution plan and status
 
@@ -516,12 +514,12 @@ No PR yet; branch `railway-submission-isolation`. Code review findings (F-1–F-
 
 | ID | Findings | Step | Category | Severity | Commit message | Commit(s) | Needs | Blocked by |
 |---|---|---|---|---|---|---|---|---|
-| ✅ S-1 | - | `_submission_docker_args` with the mounts of §4.3 in both `exec` copies; tests per KPI, DF-016 without `dla_baseline`. | security | important | `fix(railway): give the submission's container only its run folder and read-only scenarios.` | e653bdf | - | - |
-| ✅ S-2 | - | The options and settings of §4.3, without `OAUTHLIB_INSECURE_TRANSPORT`; README settings table; limitations comment (§2.1). | security | important | `fix(railway): run the submission's container without network, as non-root, read-only and within limits.` | e653bdf | S-1 | - |
-| ✅ S-3 | - | Timeout of §4.4 in `exec_with_logging` and both `exec` copies; tests. | security | important | `fix(railway): kill a submission's container that runs longer than RAILWAY_SUBMISSION_TIMEOUT.` | e653bdf | S-2 | - |
-| ✅ S-4 | - | Upload filter of §4.5; tests with symlinks. | security | important | `fix(railway): upload only regular files inside the scenario's output folder.` | e653bdf | - | - |
+| ✅ S-1 | - | `_submission_docker_args` with the mounts of §4.3 in both `exec` copies; tests per KPI, DF-016 without `dla_baseline`. | security | important | `fix(railway): give the submission's container only its run folder and read-only scenarios.` | 3c16042 | - | - |
+| ✅ S-2 | - | The options and settings of §4.3, without `OAUTHLIB_INSECURE_TRANSPORT`; README settings table; limitations comment (§2.1). | security | important | `fix(railway): run the submission's container without network, as non-root, read-only and within limits.` | 3c16042 | S-1 | - |
+| ✅ S-3 | - | Timeout of §4.4 in `exec_with_logging` and both `exec` copies; tests. | security | important | `fix(railway): kill a submission's container that runs longer than RAILWAY_SUBMISSION_TIMEOUT.` | 3c16042 | S-2 | - |
+| ✅ S-4 | - | Upload filter of §4.5; tests with symlinks. | security | important | `fix(railway): upload only regular files inside the scenario's output folder.` | 3c16042 | - | - |
 | 💡 S-5 | F-7 | Optional Docker test with a hostile image (network, other folders, scenarios, root, symlink after `chmod`), skipped without Docker, as #88; and the DLA baseline image under the same limits (F-7). | test-coverage | nit | `test(railway): check that a hostile submission image stays confined.` |  | S-3 | - |
-| ✅ S-6 | - | README: what a railway submission image must do (no network, writes only `--data-dir` and `/tmp`, non-root), and Q-5's note or allow-list. | docs | important | `docs(railway): describe the constraints of the submission's container.` | e653bdf | S-2 | - |
+| ✅ S-6 | - | README: what a railway submission image must do (no network, writes only `--data-dir` and `/tmp`, non-root), and Q-5's note or allow-list. | docs | important | `docs(railway): describe the constraints of the submission's container.` | 3c16042 | S-2 | - |
 
 ## 12. Change inventory
 
