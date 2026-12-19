@@ -1,5 +1,8 @@
+import hashlib
 import os
+import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -60,6 +63,16 @@ def _mkdir_as_alpine(mount_path: Path, args):
     (mount_path / args[-1].removeprefix("/vol/")).mkdir(parents=True, exist_ok=True)
 
 
+def _answering_inspect(answer, image_user=""):
+  """Wraps a stub of `exec_with_logging`: answers `docker image inspect` with `image_user` (the image's `USER`), passes
+  every other call on to `answer`."""
+  def stub(args, *a, **kw):
+    if "inspect" in args:
+      return [image_user + "\n"], []
+    return answer(args, *a, **kw)
+  return stub
+
+
 class _Stop(Exception):
   pass
 
@@ -79,7 +92,7 @@ def _record_submission_runs(test_id: str, num_runs: int, mount_path: Path, monke
         raise _Stop()
     return None, None
 
-  when(base).exec_with_logging(...).thenAnswer(record)
+  when(base).exec_with_logging(...).thenAnswer(_answering_inspect(record))
   with pytest.raises(_Stop):
     runner.run_scenario(runner.scenario_ids[0], "some-submission")
   return runs
@@ -166,7 +179,7 @@ def run_folder(docker_in_docker):
 def test_sudo_prefixes_the_docker_run(docker_in_docker, run_folder, monkeypatch):
   monkeypatch.setattr(base, "SUDO", True)
   calls = []
-  when(base).exec_with_logging(...).thenAnswer(lambda args, *_, **__: calls.append(args))
+  when(base).exec_with_logging(...).thenAnswer(_answering_inspect(lambda args, *_, **__: calls.append(args)))
   runner = railway_orchestrator.test_runners[KPI_PF_026_RAILWAY]
   monkeypatch.setattr(runner, "submission_data_url", SUBMISSION_IMAGE)
   runner._run_submission_container(["--data-dir", f"{base.DATA_VOLUME_MOUNTPATH}/{run_folder}"], run_folder)
@@ -184,7 +197,7 @@ def test_container_is_killed_after_the_timeout(docker_in_docker, run_folder, mon
       raise subprocess.TimeoutExpired(args, kwargs["timeout"])
     return None, None
 
-  when(base).exec_with_logging(...).thenAnswer(run)
+  when(base).exec_with_logging(...).thenAnswer(_answering_inspect(run))
   runner = railway_orchestrator.test_runners[KPI_PF_026_RAILWAY]
   monkeypatch.setattr(runner, "submission_data_url", SUBMISSION_IMAGE)
   with pytest.raises(RuntimeError, match=r"longer than RAILWAY_SUBMISSION_TIMEOUT \(14400 s\) and was killed"):
@@ -201,7 +214,7 @@ def test_failed_kill_is_only_logged(docker_in_docker, run_folder, monkeypatch):
       raise subprocess.TimeoutExpired(args, kwargs["timeout"])
     raise RuntimeError("No such container")
 
-  when(base).exec_with_logging(...).thenAnswer(run)
+  when(base).exec_with_logging(...).thenAnswer(_answering_inspect(run))
   runner = railway_orchestrator.test_runners[KPI_PF_026_RAILWAY]
   monkeypatch.setattr(runner, "submission_data_url", SUBMISSION_IMAGE)
   with pytest.raises(RuntimeError, match="RAILWAY_SUBMISSION_TIMEOUT"):
@@ -214,7 +227,7 @@ def test_run_folder_behind_a_symlink_is_not_mounted(docker_in_docker, monkeypatc
   (docker_in_docker / "s" / "t" / "sc" / "retry_2").mkdir(parents=True)
   os.symlink("../../../other-submission", docker_in_docker / "s" / "t" / "sc" / "retry_1")
   calls = []
-  when(base).exec_with_logging(...).thenAnswer(lambda args, *_, **__: calls.append(args))
+  when(base).exec_with_logging(...).thenAnswer(_answering_inspect(lambda args, *_, **__: calls.append(args)))
   runner = railway_orchestrator.test_runners[KPI_AF_051_RAILWAY]
   monkeypatch.setattr(runner, "submission_data_url", SUBMISSION_IMAGE)
   with pytest.raises(RuntimeError, match="contains a symlink"):
@@ -227,7 +240,7 @@ def test_run_folder_behind_a_symlink_is_not_mounted(docker_in_docker, monkeypatc
 def test_missing_run_folder_is_not_mounted(docker_in_docker, monkeypatch):
   # the orchestrator doesn't see the data volume at DATA_VOLUME_MOUNTPATH: fail instead of checking nothing
   calls = []
-  when(base).exec_with_logging(...).thenAnswer(lambda args, *_, **__: calls.append(args))
+  when(base).exec_with_logging(...).thenAnswer(_answering_inspect(lambda args, *_, **__: calls.append(args)))
   runner = railway_orchestrator.test_runners[KPI_PF_026_RAILWAY]
   monkeypatch.setattr(runner, "submission_data_url", SUBMISSION_IMAGE)
   with pytest.raises(FileNotFoundError):
@@ -246,7 +259,7 @@ def test_output_folder_is_opened_also_after_a_failed_run(failure, docker_in_dock
       raise failure
     return None, None
 
-  when(base).exec_with_logging(...).thenAnswer(run)
+  when(base).exec_with_logging(...).thenAnswer(_answering_inspect(run))
   runner = railway_orchestrator.test_runners[KPI_PF_026_RAILWAY]
   monkeypatch.setattr(runner, "submission_data_url", SUBMISSION_IMAGE)
   with pytest.raises(RuntimeError):
@@ -261,13 +274,37 @@ def test_af_051_times_only_the_container_run(docker_in_docker, monkeypatch):
 
   def run(args, *_, **__):
     _mkdir_as_alpine(docker_in_docker, args)
-    # setup and cleanup take 1 s each, the container run 0.2 s
+    # setup, the image's user and cleanup take 1 s each, the container run 0.2 s
     time.sleep(0.2 if COMMAND in args else 1)
-    return None, None
+    return ([""], []) if "inspect" in args else (None, None)
 
   when(base).exec_with_logging(...).thenAnswer(run)
   runner.exec([], "sc", "s", f"s/{runner.test_id}/sc/startup_0")
   assert 0.2 <= runner._last_simulation_time < 0.9
+
+
+@pytest.mark.parametrize("image_user, user", [
+  ("conda", "conda"), ("1000", "1000"), ("1000:1000", "1000:1000"), ("conda:conda", "conda:conda"),
+  # no user, or root as user or group: nobody
+  ("", "65534:65534"), ("root", "65534:65534"), ("0", "65534:65534"), ("0:0", "65534:65534"),
+  ("root:root", "65534:65534"), ("1000:0", "65534:65534"), ("conda:root", "65534:65534"),
+])
+def test_submission_user(image_user, user):
+  assert base.submission_user(image_user) == user
+
+
+@pytest.mark.parametrize("sudo", [False, True])
+def test_container_runs_as_the_images_own_user(sudo, docker_in_docker, run_folder, monkeypatch):
+  # e.g. the starter kit's images: USER conda, entry point in /home/conda (mode 700), which nobody can't enter
+  monkeypatch.setattr(base, "SUDO", sudo)
+  calls = []
+  when(base).exec_with_logging(...).thenAnswer(lambda args, *_, **__: calls.append(args) or ([" conda\n"], []))
+  runner = railway_orchestrator.test_runners[KPI_PF_026_RAILWAY]
+  monkeypatch.setattr(runner, "submission_data_url", SUBMISSION_IMAGE)
+  runner._run_submission_container(["--data-dir", f"{base.DATA_VOLUME_MOUNTPATH}/{run_folder}"], run_folder)
+  inspect, run = calls
+  assert inspect == (["sudo"] if sudo else []) + ["docker", "image", "inspect", "--format", "{{.Config.User}}", SUBMISSION_IMAGE]
+  assert _values(run, "--user") == ["conda"]
 
 
 @pytest.mark.parametrize("value, expected", [(None, 14400), ("", 14400), (" ", 14400), ("60", 60)])
@@ -355,3 +392,80 @@ def test_upload_skips_symlinks_and_paths_outside(scenario_folder):
   # emptied, without touching what the symlinks point to
   assert list(folder.iterdir()) == []
   assert (secret / "credentials").read_text() == "secret"
+
+
+# --- The container's user with real images: needs Docker ----------------------------------------------------------
+
+def _docker_available():
+  try:
+    return subprocess.run(["docker", "info"], capture_output=True, timeout=30).returncode == 0
+  except (OSError, subprocess.TimeoutExpired):
+    return False
+
+
+# The policy writes the uid it runs as into its run folder (`--data-dir`).
+_POLICY = r'''#!/bin/sh
+while [ $# -gt 0 ]; do [ "$1" = --data-dir ] && d=$2; shift; done
+id -u > "$d/uid"
+'''
+
+
+def _user_image(user_line: str, home_700: bool) -> str:
+  """An alpine image whose `flatland-trajectory-generate-from-policy` runs the policy above: from `/home/app` (mode 700,
+  owned by `app`, uid 1000), as in the starter kit's images, or from a folder any user can read."""
+  policy = "/home/app/policy.sh" if home_700 else "/opt/policy.sh"
+  dockerfile = f'''FROM alpine:3.20
+RUN adduser -D -u 1000 app && mkdir -p /opt \\
+ && printf '{_POLICY.replace(chr(10), chr(92) + "n")}' > {policy} && chmod 755 {policy} \\
+ && chown -R app /home/app && chmod 700 /home/app \\
+ && printf '#!/bin/sh\\nexec sh {policy} "$@"\\n' > /usr/local/bin/flatland-trajectory-generate-from-policy \\
+ && chmod 755 /usr/local/bin/flatland-trajectory-generate-from-policy
+{user_line}
+'''
+  tag = f"railway-submission-user-test:{hashlib.sha1(dockerfile.encode()).hexdigest()[:12]}"
+  subprocess.run(["docker", "build", "-t", tag, "-"], input=dockerfile.encode(), check=True, timeout=600)
+  return tag
+
+
+@pytest.fixture
+def real_volumes(monkeypatch):
+  """Host directories as DATA_VOLUME and SCENARIOS_VOLUME, seen by the orchestrator at the same path. Not under /tmp,
+  which is the container's tmpfs. Emptied through a container at the end: with rootless Docker the files of the
+  container's user belong to a subordinate UID."""
+  root = Path(tempfile.mkdtemp(prefix=".railway-submission-user-test-", dir=Path.home()))
+  data, scenarios = root / "data", root / "scenarios"
+  (data / "s" / "t" / "sc").mkdir(parents=True)
+  scenarios.mkdir()
+  os.chmod(data / "s" / "t" / "sc", 0o777)
+  monkeypatch.setattr(base, "DATA_VOLUME", str(data))
+  monkeypatch.setattr(base, "SCENARIOS_VOLUME", str(scenarios))
+  monkeypatch.setattr(base, "DATA_VOLUME_MOUNTPATH", str(data))
+  monkeypatch.setattr(base, "SUDO", False)
+  yield data
+  subprocess.run(["docker", "run", "--rm", "-v", f"{root}:/vol", "alpine:3.20", "chmod", "-R", "a=rwx", "/vol"], timeout=300)
+  shutil.rmtree(root)
+
+
+def _run_as_submission(image: str, monkeypatch, user=None) -> str:
+  runner = railway_orchestrator.test_runners[KPI_PF_026_RAILWAY]
+  monkeypatch.setattr(runner, "submission_data_url", image)
+  runner._run_submission_container(["--data-dir", f"{base.DATA_VOLUME_MOUNTPATH}/s/t/sc"], "s/t/sc", user=user)
+  return (Path(base.DATA_VOLUME_MOUNTPATH) / "s" / "t" / "sc" / "uid").read_text().strip()
+
+
+@pytest.mark.skipif(not _docker_available(), reason="needs Docker")
+def test_image_with_a_private_home_runs_as_its_own_user(real_volumes, monkeypatch):
+  # the starter kit's layout: USER conda, entry point in /home/conda (mode 700)
+  image = _user_image("USER app", home_700=True)
+  # the uid is the submitter's choice; the container still sees only its run folder and the scenarios
+  assert _run_as_submission(image, monkeypatch) == "1000"
+  # as nobody, it can't enter its own home: what F-11 saw (exit 126 with bash)
+  with pytest.raises(RuntimeError):
+    _run_as_submission(image, monkeypatch, user=base.SUBMISSION_USER)
+
+
+@pytest.mark.skipif(not _docker_available(), reason="needs Docker")
+@pytest.mark.parametrize("user_line", ["", "USER root", "USER 0:0", "USER 1000:0"])
+def test_image_naming_no_user_or_root_runs_as_nobody(user_line, real_volumes, monkeypatch):
+  image = _user_image(user_line, home_700=False)
+  assert _run_as_submission(image, monkeypatch) == "65534"

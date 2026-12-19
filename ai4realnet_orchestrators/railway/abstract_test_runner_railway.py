@@ -29,11 +29,14 @@ SCENARIOS_VOLUME_MOUNTPATH = os.environ.get("SCENARIOS_VOLUME_MOUNTPATH", "/app/
 RAILWAY_ORCHESTRATOR_RUN_LOCAL = os.environ.get("RAILWAY_ORCHESTRATOR_RUN_LOCAL", "false").lower() in ("1", "true")
 
 # Limits of the submission's container, the same for every submission (see README.md). The container sees only its own
-# run folder of DATA_VOLUME and the scenarios read-only, has no network and runs as a non-root user.
+# run folder of DATA_VOLUME and the scenarios read-only, has no network and runs as the image's own user, never as
+# root (`submission_user`).
 # Limitations:
 # - The submission still writes the trajectory it is scored on, so it can choose its punctuality and success rate,
 #   and KPI-AF-051's start-up runs can wait on purpose; only a simulator outside the submission's image would fix that.
 # - It sees all scenarios, read-only.
+# - The image chooses the container's user (never root): with rootful Docker, the files it writes into its run folder
+#   belong to that uid on the host until the closing chmod.
 # - exec_with_logging keeps the container's whole output in memory.
 # - RAILWAY_ORCHESTRATOR_RUN_LOCAL runs the policy in this process, unconfined (local testing only).
 def parse_submission_timeout(value: Optional[str]) -> int:
@@ -57,6 +60,7 @@ RAILWAY_SUBMISSION_MEMORY = os.environ.get("RAILWAY_SUBMISSION_MEMORY") or "6g"
 RAILWAY_SUBMISSION_CPUS = os.environ.get("RAILWAY_SUBMISSION_CPUS") or "4"
 RAILWAY_SUBMISSION_TIMEOUT = parse_submission_timeout(os.environ.get("RAILWAY_SUBMISSION_TIMEOUT"))
 RAILWAY_SUBMISSION_TMPFS_SIZE = os.environ.get("RAILWAY_SUBMISSION_TMPFS_SIZE") or "1g"
+# user of the submission's container when the image names none, or root
 SUBMISSION_USER = "65534:65534"
 SUBMISSION_PIDS_LIMIT = "512"
 
@@ -75,6 +79,17 @@ def parse_snapshot_interval(value: Optional[str]) -> str:
   if interval < 0:
     raise ValueError(f"SNAPSHOT_INTERVAL must be a non-negative integer (0 = no snapshots), got {value!r}.")
   return str(interval)
+
+
+def submission_user(image_user: str) -> str:
+  """
+  `--user` of the submission's container: the image's own user, so that it can read its home and entry point (e.g.
+  the starter kit's images run as `conda` from `/home/conda`, mode 700, which `nobody` can't enter). `SUBMISSION_USER`
+  when the image names no user or root (`0` or `root`, as user or group): the container never runs as root.
+  """
+  if not image_user or any(part in ("0", "root") for part in image_user.split(":")):
+    return SUBMISSION_USER
+  return image_user
 
 
 # Trajectory snapshot interval of the PF-026, DF-016, NF-045 and RS-058 runs; not AF-051's, which measures runtime.
@@ -104,9 +119,11 @@ class AbtractTestRunnerRailway(TestRunner):
       # update image
       args = ["docker", "pull", self.submission_data_url, ]
       exec_with_logging(args if not SUDO else ["sudo"] + args)
+      # before the timer: KPI-AF-051 times the container run alone
+      user = submission_user(self._image_user(self.submission_data_url))
       try:
         start = time.perf_counter()
-        self._run_submission_container(generate_policy_args, subdir, cpus=self.submission_cpus)
+        self._run_submission_container(generate_policy_args, subdir, cpus=self.submission_cpus, user=user)
         self._last_simulation_time = time.perf_counter() - start
       finally:
         # also after a failed or killed run: the files of the container's user (with rootless Docker a subordinate
@@ -127,11 +144,12 @@ class AbtractTestRunnerRailway(TestRunner):
         assert e_info.code == 0
 
   @staticmethod
-  def _submission_docker_args(container_name: str, subdir: str, cpus: Optional[str] = None) -> List[str]:
+  def _submission_docker_args(container_name: str, subdir: str, cpus: Optional[str] = None,
+                              user: str = SUBMISSION_USER) -> List[str]:
     """
     `docker run` options of the submission's container, without `sudo`, image and command: only its run folder
     `subdir` of `DATA_VOLUME` (read-write, at the same path as in the orchestrator), the scenarios read-only, no
-    network, a read-only filesystem but `/tmp`, no capabilities, a non-root user and limits.
+    network, a read-only filesystem but `/tmp`, no capabilities, a non-root `user` and limits.
     """
     if not DATA_VOLUME or not SCENARIOS_VOLUME:
       raise RuntimeError("DATA_VOLUME and SCENARIOS_VOLUME must be set when running via Docker")
@@ -153,7 +171,7 @@ class AbtractTestRunnerRailway(TestRunner):
       "--cap-drop", "ALL",
       # Don't allow subprocesses to raise privileges, see https://github.com/codalab/codabench/blob/43e01d4bc3de26e8339ddb1463eef7d960ddb3af/compute_worker/compute_worker.py#L520
       "--security-opt", "no-new-privileges",
-      "--user", SUBMISSION_USER,
+      "--user", user,
       "--memory", RAILWAY_SUBMISSION_MEMORY,
       "--memory-swap", RAILWAY_SUBMISSION_MEMORY,
       "--cpus", cpus or RAILWAY_SUBMISSION_CPUS,
@@ -164,9 +182,11 @@ class AbtractTestRunnerRailway(TestRunner):
       "-e", "PYTHONUNBUFFERED=1",
     ]
 
-  def _run_submission_container(self, generate_policy_args: List[str], subdir: str, cpus: Optional[str] = None):
+  def _run_submission_container(self, generate_policy_args: List[str], subdir: str, cpus: Optional[str] = None,
+                                user: Optional[str] = None):
     """
-    Runs the policy in the submission's container; stops it after RAILWAY_SUBMISSION_TIMEOUT seconds.
+    Runs the policy in the submission's container as `user` (None: from the image, see `submission_user`); stops it
+    after RAILWAY_SUBMISSION_TIMEOUT seconds.
 
     On a timeout, the container is killed before the output is collected. With SUDO=true the process tree is
     `worker -> sudo -> docker run (client) ~> container N` (the container is the daemon's child): killing the process
@@ -209,7 +229,9 @@ class AbtractTestRunnerRailway(TestRunner):
     if (data_volume / subdir).resolve(strict=True) != data_volume / subdir:
       raise RuntimeError(f"The run folder {subdir} contains a symlink: not mounted into the submission's container.")
     container_name = f"railway-submission-{uuid.uuid4()}"
-    args = self._submission_docker_args(container_name, subdir, cpus) + [
+    if user is None:
+      user = submission_user(self._image_user(self.submission_data_url))
+    args = self._submission_docker_args(container_name, subdir, cpus, user) + [
       self.submission_data_url,
       "flatland-trajectory-generate-from-policy",
     ] + generate_policy_args
@@ -219,6 +241,13 @@ class AbtractTestRunnerRailway(TestRunner):
     except subprocess.TimeoutExpired:
       raise RuntimeError(
         f"The submission's container ran longer than RAILWAY_SUBMISSION_TIMEOUT ({RAILWAY_SUBMISSION_TIMEOUT} s) and was killed.") from None
+
+  @staticmethod
+  def _image_user(image: str) -> str:
+    """The image's `USER` (`Config.User`), empty when it names none. The image must be pulled."""
+    args = ["docker", "image", "inspect", "--format", "{{.Config.User}}", image]
+    stdout, _ = exec_with_logging(args if not SUDO else ["sudo"] + args, collect=True, timeout=60)
+    return "".join(stdout).strip()
 
   @staticmethod
   def _kill_container(container_name: str):

@@ -235,8 +235,9 @@ the submitted image, one container per run. The container:
 
 - sees only its own run folder (read-write, at the `--data-dir` it gets) and the scenarios (read-only);
 - has no network: everything the policy needs (weights, packages) must be in the image;
-- runs as user `65534:65534` (nobody), so the image's files it needs must be readable by any user (not under
-  `/root`), with `HOME=/tmp`;
+- runs as the image's own user (its `USER`, e.g. `conda` in the starter kit's images), with `HOME=/tmp`; as user
+  `65534:65534` (nobody) when the image names none or root, then the files it needs must be readable by any user
+  (not under `/root`);
 - has a read-only filesystem except its run folder and `/tmp` (`RAILWAY_SUBMISSION_TMPFS_SIZE`);
 - has no capabilities, at most 512 processes (threads count too), and the memory, CPU and time limits above.
 
