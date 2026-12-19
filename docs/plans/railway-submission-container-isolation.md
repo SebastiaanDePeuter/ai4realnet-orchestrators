@@ -96,6 +96,9 @@ Requirements:
   and AF-051's start-up runs can sleep. Follow-up "trusted
   simulator"; until then Q-5.
 - The submission sees all scenarios, read-only. They are the public `Test_XX/Level_Y.pkl` files.
+- The image chooses the container's user (never root, F-11): with rootful Docker, the files it writes into its run
+  folder belong to that uid on the host until the closing `chmod`. The container still sees only its run folder and
+  the scenarios. No TODO; with rootless Docker every uid maps to an unprivileged one.
 - `exec_with_logging` keeps the container's whole output in memory. Follow-up "bound the logged output".
 - `RAILWAY_ORCHESTRATOR_RUN_LOCAL=true` runs the policy in the orchestrator's process, unconfined (local testing only,
   as today).
@@ -112,7 +115,7 @@ Not checked in code; they hold by construction of the deployment and of FAB's ta
   the systemd cgroup driver, else Docker ignores them silently; `--cpus` (also KPI-AF-051's) needs the `cpu`
   controller delegated ([rootless tips](https://docs.docker.com/engine/security/rootless/tips/)). Checked at rollout
   with `docker info` and the user slice's `cgroup.controllers`, not in code.
-- In rootless Docker, files of the container's user 65534 belong on the host to a subordinate UID
+- In rootless Docker, files of the container's user (the image's, or 65534) belong on the host to a subordinate UID
   ([UID/GID mapping](https://docs.docker.com/engine/security/rootless/uid-gid-mapping/)); the closing `alpine`
   `chmod -R a=rwx` (container root = the worker's user) makes them readable and deletable for the worker (F-5).
 - No run folder is a parent of another run's folder (Q-6), so no run can plant a symlink in a later run's path; the
@@ -199,7 +202,7 @@ Reused concepts:
 
 | Need | Reused concept | Instead of |
 |---|---|---|
-| Container options | #88's `_evaluator_docker_args` (options, `HOME=/tmp`, user `65534:65534`, `--pids-limit 512`) | Own choices of flags and values |
+| Container options | #88's `_evaluator_docker_args` (options, `HOME=/tmp`, user `65534:65534` as the fallback of F-11, `--pids-limit 512`) | Own choices of flags and values |
 | Settings | #88's `ROBUSTNESS_EVALUATOR_{MEMORY,CPUS,TIMEOUT,TMPFS_SIZE}` → `RAILWAY_SUBMISSION_*`; README's settings table | A config file |
 | Timeout | `exec_with_logging` with a `timeout`, plus #88's `docker kill <name>` | A second process runner like #88's `_docker_run` |
 | Writable run folder for a non-root user | The existing `chmod -R a=rwx` before and after the run | A `chown` to the user, or a user setting |
@@ -238,7 +241,7 @@ Screenshots: none, nothing visible. Docker-based tests run in CI or on the host 
     `docker run -v` decides) `--mount type=bind,src=<DATA_VOLUME>/<subdir>,dst=<DATA_VOLUME_MOUNTPATH>/<subdir>`,
     for a named volume `--mount type=volume,src=<DATA_VOLUME>,dst=<DATA_VOLUME_MOUNTPATH>/<subdir>,volume-subpath=<subdir>`;
   - the scenarios, `--mount type=bind|volume,src=<SCENARIOS_VOLUME>,dst=<SCENARIOS_VOLUME_MOUNTPATH>,readonly`;
-  - `--network none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=<RAILWAY_SUBMISSION_TMPFS_SIZE> --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 --memory <M> --memory-swap <M> --cpus <cpus> --pids-limit 512`;
+  - `--network none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=<RAILWAY_SUBMISSION_TMPFS_SIZE> --cap-drop ALL --security-opt no-new-privileges --user <the image's USER, 65534:65534 if none or root (F-11)> --memory <M> --memory-swap <M> --cpus <cpus> --pids-limit 512`;
   - `-e HOME=/tmp -e MPLCONFIGDIR=/tmp -e PYTHONUNBUFFERED=1`; no `OAUTHLIB_INSECURE_TRANSPORT`.
 - `_run_submission_container(generate_policy_args, subdir, cpus=None)` runs the image with these options (§4.4).
   The base `exec` calls it, times it into `_last_simulation_time` (the container run alone) and passes the class
@@ -351,7 +354,7 @@ sequenceDiagram
   Base->>Docker: alpine mkdir and chmod of the output folder
   Base->>Docker: pull the submission image
   Base->>Docker: run with only the run folder, read-only scenarios, no network, limits and a name
-  Docker->>Sub: start as user 65534
+  Docker->>Sub: start as the image's user, never root
   alt finishes in time
     Sub-->>Base: exit code and output
   else runs longer than RAILWAY_SUBMISSION_TIMEOUT
@@ -434,7 +437,7 @@ fresh volume per run copied back by `alpine` (more steps).
 the code ships generous defaults so an unset deployment is still bounded, and the README documents the settings:
 `RAILWAY_SUBMISSION_MEMORY` `6g` (above the measured peak of the leaderboard's submissions; #88's `4g` is too low here), `RAILWAY_SUBMISSION_TIMEOUT`
 `14400` (4 h; longest scenario 2 h 25 min), `RAILWAY_SUBMISSION_CPUS` `4` (as `KPI_AF_051_CPUS`),
-`RAILWAY_SUBMISSION_TMPFS_SIZE` `1g`; user `65534:65534` and `--pids-limit 512` constants, as in #88. Not taken:
+`RAILWAY_SUBMISSION_TMPFS_SIZE` `1g`; the fallback user `65534:65534` and `--pids-limit 512` constants, as in #88. Not taken:
 unset means no limit (a forgotten setting leaves the run unbounded).
 
 ✅ ~~**(Q-5) Untrusted images until the trusted simulator?**~~ **Decided 2026-12-18:** a README note
@@ -467,12 +470,14 @@ finds a leaderboard image that needs more.
 | 2026-12-18 | ✅ Q-5: README note on trusted submitters. | A stopgap until the trusted simulator; an allow-list would reject today's images. | Follow-up "allow-list". |
 | 2026-12-18 | ✅ Q-6: AF-051's first full run into `…/full`. | Every run sees only its own output. | AF-051's S3 paths change (§8.2); the symlink check stays as a second line of defence. |
 | 2026-12-18 | ✅ Q-7: no escape hatch. | Keeps the confinement uniform. | README lists what images must do. |
+| 2026-12-19 | ✅ F-11: the container runs as the image's own `USER`, as `65534:65534` only when the image names none or root (user or group `0`/`root`). | A smoke run of the leaderboard images: every image built from the starter kit runs as `conda` from `/home/conda` (mode 700) and failed at once as `nobody` (exit 126), while the baselines' own images ran. Not taken: requiring partners to rebuild (published submissions could not be evaluated again). | One `docker image inspect` per run, after the pull; S-7. The other restrictions stay; the run folder stays writable for any user (`chmod a=rwx`). Q-7 stands: no setting to switch the confinement off. |
 
 ### 9.3 Code Review Findings
 
 *Findings from code reviews, PR comments and TODOs, with their status and the commits that fix them.*
 
-No PR yet; branch `railway-submission-isolation`. Code review findings (F-1–F-10) were added on 2026-12-18, at
+PR [#94](https://github.com/flatland-association/ai4realnet-orchestrators/pull/94). F-11 comes from a smoke run of the leaderboard images on
+2026-12-19, at `de9a883`. Code review findings (F-1–F-10) were added on 2026-12-18, at
 `42d442a` plus the uncommitted changes of S-1 to S-4 and S-6; their line numbers refer to that working tree. Sources:
 `/flatland-association:custom-code-review` and the built-in `/code-review` (medium), merged.
 
@@ -488,6 +493,7 @@ No PR yet; branch `railway-submission-isolation`. Code review findings (F-1–F-
 | ✅ | F-8 | code review | type-hints | low | `ai4realnet_orchestrators/railway/abstract_test_runner_railway.py:91,128`: `cpus: str = None` instead of `Optional[str]`. Fixed in 3c16042. | style(railway): type the optional CPU budget as Optional[str]. |
 | ✅ | F-9 | code review | design | low | `ai4realnet_orchestrators/railway/test_runner_kpi_af_051_railway.py:37-58`: AF-051's `exec` repeats the base `exec`'s `mkdir`, `chmod`, `pull`, `chmod` only to time the run. Fix: the base `exec` times `_run_submission_container` into `_last_simulation_time` and takes `cpus`; AF-051 drops its Docker branch. Fixed in 3c16042: the base `exec` times the container run and takes `submission_cpus`; AF-051 keeps only its in-process branch; test `test_af_051_times_only_the_container_run`. | refactor(railway): time the submission's run in the base runner instead of AF-051's copy of exec. |
 | ✅ | F-10 | code review | bug | low | `ai4realnet_orchestrators/fab_exec_utils.py:44-48`: if `Popen` fails (`sudo` or `docker` missing), the `except` reads unassigned `stdout`/`stderr` and raises `UnboundLocalError`, hiding the cause. On `main` it failed as well. Fix: `stdout = stderr = None` before the `try`. Fixed in 3c16042: `stdout = stderr = None` before the `try`, test `test_exec_with_logging_reports_a_command_that_cannot_start`. | fix(railway): report a command that cannot be started instead of an UnboundLocalError. |
+| ✅ | F-11 | smoke run | bug | high | `ai4realnet_orchestrators/railway/abstract_test_runner_railway.py:156` (`--user 65534:65534`), `README.md:238`: the images built from `flatland-benchmarks-f3-starterkit` (`FROM flatland-baselines:v4.2.4`) run as `conda` from `/home/conda`, which other users can't enter, so as `nobody` every run fails within a second with `bash: entrypoint_generic.sh: Permission denied` (exit 126), before the policy starts. Partners would have to rebuild their images. Fix: `--user` is the image's own `USER`, `65534:65534` only when it is empty or root (`submission_user`, `_image_user`). Fixed in 2c9daf2. | fix(railway): run the submission's container as the image's own non-root user. |
 
 ## 10. Glossary
 
@@ -520,6 +526,7 @@ No PR yet; branch `railway-submission-isolation`. Code review findings (F-1–F-
 | ✅ S-4 | - | Upload filter of §4.5; tests with symlinks. | security | important | `fix(railway): upload only regular files inside the scenario's output folder.` | 3c16042 | - | - |
 | 💡 S-5 | F-7 | Optional Docker test with a hostile image (network, other folders, scenarios, root, symlink after `chmod`), skipped without Docker, as #88; and the DLA baseline image under the same limits (F-7). | test-coverage | nit | `test(railway): check that a hostile submission image stays confined.` |  | S-3 | - |
 | ✅ S-6 | - | README: what a railway submission image must do (no network, writes only `--data-dir` and `/tmp`, non-root), and Q-5's note or allow-list. | docs | important | `docs(railway): describe the constraints of the submission's container.` | 3c16042 | S-2 | - |
+| ✅ S-7 | F-11 | `--user` from the image's `USER` (`docker image inspect` after the pull, before AF-051's timer), `65534:65534` when none or root; unit tests; Docker tests (skipped without Docker): an image with a mode-700 home runs as its user and fails as `nobody`, images with no user or root run as `65534`; README. | security | important | `fix(railway): run the submission's container as the image's own non-root user.` | 2c9daf2 | S-2 | - |
 
 ## 12. Change inventory
 
@@ -531,7 +538,7 @@ No PR yet; branch `railway-submission-isolation`. Code review findings (F-1–F-
 
 | File | Adds |
 |---|---|
-| `ai4realnet_orchestrators/railway/test_railway_submission_container.py` | Unit tests of S-1 to S-4: the `docker run` arguments per KPI for named volumes and host directories, DF-016's mounts, the symlink check, `sudo`, the timeout and kill, `exec_with_logging`'s timeout, the upload filter; later S-5's Docker test, as #88's `test_robustness_evaluator_container.py`. |
+| `ai4realnet_orchestrators/railway/test_railway_submission_container.py` | Unit tests of S-1 to S-4: the `docker run` arguments per KPI for named volumes and host directories, DF-016's mounts, the symlink check, `sudo`, the timeout and kill, `exec_with_logging`'s timeout, the upload filter; the container's user (S-7: `submission_user`, the `docker image inspect` call, and with Docker small alpine images for a private home and for root); later S-5's Docker test, as #88's `test_robustness_evaluator_container.py`. |
 
 ### 12.2 Modified files
 
@@ -539,7 +546,7 @@ No PR yet; branch `railway-submission-isolation`. Code review findings (F-1–F-
 
 | File | Changes |
 |---|---|
-| `ai4realnet_orchestrators/railway/abstract_test_runner_railway.py` | `SUDO`'s comment (sudo, `docker` group, rootless Docker), `parse_submission_timeout`, `submission_cpus`, `RAILWAY_SUBMISSION_*` settings, `_submission_docker_args`, `exec` (options, name, timeout, `docker kill`), `upload_and_empty_local` (filter). |
+| `ai4realnet_orchestrators/railway/abstract_test_runner_railway.py` | `SUDO`'s comment (sudo, `docker` group, rootless Docker), `parse_submission_timeout`, `submission_cpus`, `RAILWAY_SUBMISSION_*` settings, `_submission_docker_args` (with `user`), `exec` (options, name, timeout, `docker kill`), `submission_user` and `_image_user` (S-7), `upload_and_empty_local` (filter). |
 | `ai4realnet_orchestrators/railway/test_runner_kpi_af_051_railway.py` | `submission_cpus = CPUS`; `exec` keeps only its in-process branch and leaves the Docker runs to the base class (F-9), dropping its own `DATA_VOLUME`, `SCENARIOS_VOLUME`, `SUDO`; the first full run writes into `…/full` (Q-6). |
 | `ai4realnet_orchestrators/railway/test_kpi_af_051_railway.py` | The first full run's trajectory is read from `…/full`. |
 | `ai4realnet_orchestrators/fab_exec_utils.py` | `exec_with_logging(…, timeout=None, on_timeout=None)`, `DRAIN_SECONDS`; `stdout`/`stderr` set before the `try` (F-10). |
