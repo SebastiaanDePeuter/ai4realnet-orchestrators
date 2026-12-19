@@ -1,10 +1,10 @@
 # Give the robustness evaluator container as many threads as CPUs (#92)
 
-> **Status:** plan of 2026-12-19, built the same day in `b59cceb`; the speed check (NFR-1) needs Docker. Based on `main` `17dcb4b` (#88, the evaluator container, merged
+> **Status:** plan of 2026-12-19, built the same day in `b59cceb` and `fa85781`; the speed check (NFR-1) needs Docker. Based on `main` `17dcb4b` (#88, the evaluator container, merged
 > 2026-12-18). Issue [#92](https://github.com/flatland-association/ai4realnet-orchestrators/issues/92)
 > ("railway: the robustness evaluator container starts one torch thread per host core and runs about 70 times slower
-> than in-process", chenkins). Branch `92-evaluator-threads` (local); no PR
-> yet. No open question (Q-1 decided 2026-12-19).
+> than in-process", chenkins). Branch `92-evaluator-threads`, PR
+> [#93](https://github.com/flatland-association/ai4realnet-orchestrators/pull/93). No open question (Q-1 decided 2026-12-19).
 >
 > **Why:** since #88 a robustness/resilience evaluation (KPI-DF-069 to KPI-RF-078) takes about 1.5 h instead of
 > 90 s. torch sizes its thread pool by the host's cores, not by the container's CPU limit, so 8 threads share 2 CPUs
@@ -80,9 +80,9 @@ Requirements:
 
 Not checked in code; they hold by construction of the evaluator image.
 
-- The evaluator's compute libraries honour `OMP_NUM_THREADS`: torch's intra-op pool
-  ([PyTorch CPU threading](https://docs.pytorch.org/docs/stable/notes/cpu_threading_torchscript_inference.html)),
-  OpenBLAS and MKL when their own variables are unset.
+- The evaluator's compute libraries honour `OMP_NUM_THREADS`: torch's intra-op pool (checked 2026-12-19, §2.1;
+  [`torch.set_num_threads`](https://docs.pytorch.org/docs/stable/generated/torch.set_num_threads.html) sets the same
+  pool), OpenBLAS and MKL when their own variables are unset.
 - `ROBUSTNESS_EVALUATOR_CPUS` is a number, as `docker run --cpus` needs anyway.
 
 ## 3. Context and scope (checked 2026-12-19 on `main` `17dcb4b`)
@@ -136,7 +136,7 @@ Screenshots: none, nothing visible.
 
 | ID | Requirement | Test or check | Result | Screenshots |
 |---|---|---|---|---|
-| REQ-1 | Threads = CPUs | Unit: `_evaluator_docker_args` carries `OMP_NUM_THREADS=2` for `2`, `1` for `1.5` and `0.5`, `4` for `4`. | ✅ passes | - |
+| REQ-1 | Threads = CPUs | Unit: `_evaluator_docker_args` carries `OMP_NUM_THREADS=2` for `2` (the isolation test), `1` for `1.5` and `0.5`, `4` for `4`. | ✅ passes | - |
 | REQ-2 | Fixed environment only | Unit: `test_docker_args_isolate_the_container`'s exact `-e` list, now with `OMP_NUM_THREADS=2`. | ✅ passes | - |
 | REQ-3 | Kept by a test | The two unit checks above. | ✅ passes | - |
 | NFR-1 | Speed | On the host with Docker: one evaluation of the calibration agent in the container, timed against `ROBUSTNESS_EVALUATE_IN_PROCESS=true`; inside the container `python -c "import torch; print(torch.get_num_threads())"` prints `2`. | - | - |
@@ -149,13 +149,8 @@ In `_evaluator_docker_args`, after `PYTHONDONTWRITEBYTECODE=1`:
              "-e", "PYTHONDONTWRITEBYTECODE=1",
 +            # As many compute threads as the CPU limit allows: torch and BLAS otherwise start one per host core,
 +            # which the --cpus quota throttles in almost every period (#92).
-+            "-e", f"OMP_NUM_THREADS={cls._evaluator_threads()}",
++            "-e", f"OMP_NUM_THREADS={max(1, math.floor(float(ROBUSTNESS_EVALUATOR_CPUS)))}",
          ]
-+
-+    @staticmethod
-+    def _evaluator_threads() -> int:
-+        """Compute threads of the evaluator container: the whole part of `ROBUSTNESS_EVALUATOR_CPUS`, at least 1."""
-+        return max(1, math.floor(float(ROBUSTNESS_EVALUATOR_CPUS)))
 ```
 
 ## 5. Building block view
@@ -239,10 +234,13 @@ arguments are built, with a `ValueError` instead of Docker's error.
 
 *Findings from code reviews, PR comments and TODOs, with their status and the commits that fix them.*
 
-None yet (no PR).
+PR [#93](https://github.com/flatland-association/ai4realnet-orchestrators/pull/93). Code review findings (F-1–F-2) were added on 2026-12-19, at `b59cceb`; their
+line numbers refer to it.
 
 | Fixed | ID | Source | Category | Severity | Finding | Commit message |
 |---|---|---|---|---|---|---|
+| ✅ | F-1 | code review | design | low | `ai4realnet_orchestrators/railway/test_runner_robustness_resilience_kpi_069_077.py:978,981-984`: `_evaluator_threads()` is a one-line helper with a single caller, and the tests reach it only through `_evaluator_docker_args`. Inline the expression next to `--cpus` with the existing comment (as §4.3 first planned). Fixed in fa85781: the expression sits next to `--cpus`, the helper is gone. | refactor(railway): compute the evaluator's thread count next to its CPU limit. |
+| ✅ | F-2 | code review | test-coverage | low | `ai4realnet_orchestrators/railway/test_robustness_evaluator_container.py:154`: the case `("2", 2)` repeats what `test_docker_args_isolate_the_container` already asserts (L132, L149-150). Drop it, keep `4`, `1.5`, `0.5`. Fixed in fa85781: the case is dropped. | test(railway): drop the thread-count case the isolation test already covers. |
 
 ## 10. Glossary
 
@@ -266,6 +264,7 @@ None yet (no PR).
 | ID | Findings | Step | Category | Severity | Commit message | Commit(s) | Needs | Blocked by |
 |---|---|---|---|---|---|---|---|---|
 | ✅ S-1 | - | §4.3, the tests of §4.2 and the README row. | performance | high | `fix(railway): give the robustness evaluator container as many threads as CPUs (#92).` | b59cceb | - | - |
+| ✅ S-2 | F-1, F-2 | Inline the thread count next to `--cpus`; drop the test case the isolation test covers. | design | low | `refactor(railway): compute the evaluator's thread count next to its CPU limit.` | fa85781 | S-1 | - |
 
 ## 12. Change inventory
 
@@ -285,8 +284,8 @@ None yet (no PR).
 
 | File | Changes |
 |---|---|
-| `ai4realnet_orchestrators/railway/test_runner_robustness_resilience_kpi_069_077.py` | `_evaluator_docker_args`: `-e OMP_NUM_THREADS=…` from the new `_evaluator_threads()` (the whole part of `ROBUSTNESS_EVALUATOR_CPUS`, at least 1). |
-| `ai4realnet_orchestrators/railway/test_robustness_evaluator_container.py` | `test_docker_args_isolate_the_container`: the `-e` list with `OMP_NUM_THREADS=2` (`ROBUSTNESS_EVALUATOR_CPUS` pinned to `2`); new `test_evaluator_threads_follow_the_cpu_limit` for `2`, `4`, `1.5`, `0.5`. |
+| `ai4realnet_orchestrators/railway/test_runner_robustness_resilience_kpi_069_077.py` | `_evaluator_docker_args`: `-e OMP_NUM_THREADS=<the whole part of ROBUSTNESS_EVALUATOR_CPUS, at least 1>`. |
+| `ai4realnet_orchestrators/railway/test_robustness_evaluator_container.py` | `test_docker_args_isolate_the_container`: the `-e` list with `OMP_NUM_THREADS=2` (`ROBUSTNESS_EVALUATOR_CPUS` pinned to `2`); new `test_evaluator_threads_follow_the_cpu_limit` for `4`, `1.5`, `0.5`. |
 | `README.md` | `ROBUSTNESS_EVALUATOR_CPUS`'s row: the container also runs that many compute threads. |
 
 Unchanged on purpose: `robustness_eval.py`, the settings and their defaults, the KPI-AF-051 submission container.
