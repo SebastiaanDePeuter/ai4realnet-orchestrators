@@ -129,6 +129,7 @@ def test_run_scenario_without_image_fails(runner, hostile_pkl, monkeypatch):
 
 def test_docker_args_isolate_the_container(monkeypatch):
     monkeypatch.setattr(robustness, "SUDO", False)
+    monkeypatch.setattr(robustness, "ROBUSTNESS_EVALUATOR_CPUS", "2")
     args = MultiAttackerRobustnessTestRunner._evaluator_docker_args("c")
 
     def value(option):
@@ -145,7 +146,18 @@ def test_docker_args_isolate_the_container(monkeypatch):
     # No volume, no privileges, no environment beyond the fixed entries.
     assert not {"-v", "--volume", "--mount", "--privileged", "--env-file"} & set(args)
     env = [args[i + 1] for i, a in enumerate(args) if a in ("-e", "--env")]
-    assert env == ["HOME=/tmp", "MPLCONFIGDIR=/tmp", "PYTHONUNBUFFERED=1", "PYTHONDONTWRITEBYTECODE=1"]
+    assert env == ["HOME=/tmp", "MPLCONFIGDIR=/tmp", "PYTHONUNBUFFERED=1", "PYTHONDONTWRITEBYTECODE=1",
+                   "OMP_NUM_THREADS=2"]
+    assert value("--cpus") == "2"
+
+
+@pytest.mark.parametrize("cpus, threads", [("2", 2), ("4", 4), ("1.5", 1), ("0.5", 1)])
+def test_evaluator_threads_follow_the_cpu_limit(monkeypatch, cpus, threads):
+    # torch and BLAS otherwise start one thread per host core, throttled by --cpus (#92).
+    monkeypatch.setattr(robustness, "SUDO", False)
+    monkeypatch.setattr(robustness, "ROBUSTNESS_EVALUATOR_CPUS", cpus)
+    args = MultiAttackerRobustnessTestRunner._evaluator_docker_args("c")
+    assert f"OMP_NUM_THREADS={threads}" in args
 
 
 @pytest.mark.parametrize("stdout, match", [
