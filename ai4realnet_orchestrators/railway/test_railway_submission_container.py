@@ -38,7 +38,7 @@ HOST_DIRECTORIES = ("/srv/railway-data", "/srv/railway-scenarios")
 @pytest.fixture(params=[NAMED_VOLUMES, HOST_DIRECTORIES], ids=["named-volumes", "host-directories"])
 def docker_in_docker(request, tmp_path, monkeypatch):
   """The settings of a deployment that runs the submission's image with docker, without sudo: named volumes (docker
-  compose, the integration test) or host directories (the VM). The data volume as the orchestrator sees it is a temp
+  compose, the integration test) or host directories. The data volume as the orchestrator sees it is a temp
   folder."""
   data_volume, scenarios_volume = request.param
   monkeypatch.setattr(base, "DATA_VOLUME", data_volume)
